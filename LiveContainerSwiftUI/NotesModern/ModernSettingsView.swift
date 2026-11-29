@@ -561,7 +561,7 @@ struct ModernSettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .notesHideScrollBackground()
             .navigationTitle("Réglages")
             }
         }

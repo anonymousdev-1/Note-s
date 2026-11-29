@@ -133,7 +133,7 @@ struct ModernTweakFolderScreen: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .notesHideScrollBackground()
         }
         .navigationTitle(isRoot ? "Tweaks" : baseUrl.lastPathComponent)
         .toolbar {

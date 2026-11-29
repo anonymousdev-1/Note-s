@@ -334,3 +334,15 @@ struct NotesAmbientWallpaper: View {
         }
     }
 }
+
+extension View {
+    @ViewBuilder
+    func notesHideScrollBackground() -> some View {
+        if #available(iOS 16.0, *) {
+            self.scrollContentBackground(.hidden)
+        } else {
+            self
+        }
+    }
+}
+

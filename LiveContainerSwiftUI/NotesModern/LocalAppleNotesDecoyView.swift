@@ -313,8 +313,8 @@ private struct LocalNotesFoldersHomeView: View {
         }
         .navigationTitle("Dossiers")
         .toolbar {
-            if !security.hasPasscodeConfigured {
-                ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarLeading) {
+                if !security.hasPasscodeConfigured {
                     Button {
                         security.unlockFromDecoy()
                     } label: {
@@ -1070,7 +1070,7 @@ struct LocalNoteEditorView: View {
                 TextEditor(text: $draftBody)
                     .focused($focusedField, equals: .body)
                     .font(.system(size: 17, weight: .regular))
-                    .scrollContentBackground(.hidden)
+                    .notesHideScrollBackground()
                     .background(Color.clear)
                     .padding(.horizontal, 15)
                     .padding(.bottom, 68)
