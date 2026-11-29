@@ -1,0 +1,70 @@
+name: Build Note's IPA
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Compile Note's (iOS 26 / arm64)
+    runs-on: macos-26
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Latest Xcode 26
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using Xcode: $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE"
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Prepare OpenSSL Dependency
+        run: |
+          mkdir -p Dependencies
+          sh .github/prepare_dependencies.sh
+
+      - name: Archive Note's Application
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -archivePath "archive" \
+            -scheme "LiveContainer" \
+            -project "LiveContainer.xcodeproj" \
+            -sdk iphoneos \
+            -arch arm64 \
+            -configuration Release \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package Unsigned Notes.ipa
+        run: |
+          rm -rf Payload Notes.ipa
+          mv "archive.xcarchive/Products/Applications" Payload
+
+          # Remove SideStoreSupport.framework for standalone IPA packaging
+          rm -rf Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework
+
+          echo "=== Verifying Built Bundle Info.plist ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" Payload/LiveContainer.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/LiveContainer.app/Info.plist
+          ls -lh Payload/LiveContainer.app/
+
+          zip -r9 "Notes.ipa" "Payload" -x "._*" -x ".DS_Store" -x "__MACOSX"
+          ls -lh Notes.ipa
+
+      - name: Upload Notes.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notes-IPA
+          path: Notes.ipa
+          if-no-files-found: error

@@ -1,0 +1,656 @@
+//
+//  ModernSettingsView.swift
+//  Note's
+//
+//  Unified Apple iOS Settings Screen (Security, Local Notes Decoy, JIT-Less, Multitask & Storage)
+//
+
+import Foundation
+import Security
+import SwiftUI
+import UIKit
+import UserNotifications
+
+struct ModernSettingsView: View {
+    @EnvironmentObject private var sharedModel: SharedModel
+    @ObservedObject private var security = NotesSecurityManager.shared
+    @ObservedObject private var localNotesStore = LocalNotesStore.shared
+
+    @State private var certificateDataFound = false
+    @State private var store: Store = .Unknown
+    @State private var isViewAppeared = false
+
+    @State private var showChangePasscodeModal = false
+    @State private var errorShow = false
+    @State private var errorInfo = ""
+    @State private var successShow = false
+    @State private var successInfo = ""
+
+    @StateObject private var certificateImportAlert = YesNoHelper()
+    @StateObject private var certificateImportFromBuiltInSideStoreAlert = YesNoHelper()
+    @StateObject private var certificateRemoveAlert = YesNoHelper()
+    @StateObject private var certificateImportFileAlert = AlertHelper<URL>()
+    @StateObject private var certificateImportPasswordAlert = InputHelper()
+
+    @AppStorage("LCFrameShortcutIcons") private var frameShortIcon = false
+    @AppStorage("LCSwitchAppWithoutAsking") private var silentSwitchApp = false
+    @AppStorage("LCOpenWebPageWithoutAsking") private var silentOpenWebPage = false
+    @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) private var dontSignApp = false
+    @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) private var strictHiding = false
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+
+    @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) private var sideJITServerAddress: String = ""
+    @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) private var deviceUDID: String = ""
+    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) private var jitEnabler: JITEnablerType = .SideJITServer
+    @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) private var selected32BitEmulator: String = ""
+
+    // Developer Settings
+    @AppStorage("LCLoadTweaksToSelf") private var injectToLCItself = false
+    @AppStorage("LCIgnoreJITOnLaunch") private var ignoreJITOnLaunch = false
+    @AppStorage("LCKeepSelectedWhenQuit") private var keepSelectedWhenQuit = false
+    @AppStorage("LCWaitForDebugger") private var waitForDebugger = false
+    @AppStorage("LCSharePrivateDataWithLiveProcess") private var sharePrivateDataWithLiveProcess = false
+    @AppStorage("BKNoWatchdogs") private var disableLiveProcessWatchdog = false
+
+    private let storeName = LCUtils.getStoreName()
+
+    init() {
+        _certificateDataFound = State(initialValue: LCSharedUtils.certificatePassword() != nil)
+        _store = State(initialValue: LCUtils.store())
+    }
+
+    var body: some View {
+        NavigationView {
+            List {
+                // MARK: 1. Security & Local Apple Notes Decoy
+                Section {
+                    Button {
+                        security.lockNow(openDecoyDirectly: true)
+                    } label: {
+                        settingsLabel(
+                            icon: "note.text",
+                            color: Color(red: 0.96, green: 0.60, blue: 0.08),
+                            title: "Basculer vers le leurre Notes"
+                        )
+                    }
+
+                    Button {
+                        security.lockNow(openDecoyDirectly: false)
+                    } label: {
+                        settingsLabel(
+                            icon: "lock.fill",
+                            color: .orange,
+                            title: "Verrouiller sur le clavier secret"
+                        )
+                    }
+
+                    Button {
+                        showChangePasscodeModal = true
+                    } label: {
+                        HStack {
+                            settingsLabel(
+                                icon: "key.fill",
+                                color: .blue,
+                                title: "Modifier le code secret"
+                            )
+                            Spacer()
+                            Text("\(security.passcodeLength) chiffres")
+                                .font(.system(size: 14))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    if security.canUseBiometrics() {
+                        Toggle(isOn: $security.biometricsEnabled) {
+                            settingsLabel(
+                                icon: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid",
+                                color: .green,
+                                title: "Déverrouiller avec \(security.biometricTypeString)"
+                            )
+                        }
+                        .tint(.green)
+                    }
+
+                    Toggle(isOn: $security.stealthLaunchIntoNotes) {
+                        settingsLabel(
+                            icon: "eye.slash.fill",
+                            color: .indigo,
+                            title: "Lancement furtif direct sur Notes"
+                        )
+                    }
+                    .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+
+                    Toggle(isOn: $security.wrongCodeOpensDecoy) {
+                        settingsLabel(
+                            icon: "theatermasks.fill",
+                            color: .purple,
+                            title: "Code erroné ouvre Notes"
+                        )
+                    }
+                    .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+
+                    Picker(selection: $security.autoLockDelay) {
+                        ForEach(NotesAutoLockDelay.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    } label: {
+                        settingsLabel(
+                            icon: "timer",
+                            color: .red,
+                            title: "Verrouillage automatique"
+                        )
+                    }
+
+                    Toggle(isOn: $security.privacyBlurEnabled) {
+                        settingsLabel(
+                            icon: "rectangle.portrait.on.rectangle.portrait.angled.fill",
+                            color: .teal,
+                            title: "Flou de confidentialité multitâche"
+                        )
+                    }
+                    .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+                } header: {
+                    Text("Sécurité & Leurre Notes Local")
+                } footer: {
+                    Text("Depuis le leurre Notes (\(localNotesStore.activeNotesCount) note\(localNotesStore.activeNotesCount > 1 ? "s" : "") stockée\(localNotesStore.activeNotesCount > 1 ? "s" : "") en local hors iCloud), saisissez votre code secret dans la barre Rechercher ou tapez « code= » dans une note pour revenir ici.")
+                }
+
+                // MARK: 2. JIT-Less Signing & Certificate
+                if sharedModel.multiLCStatus != 2 {
+                    Section {
+                        HStack {
+                            settingsLabel(
+                                icon: certificateDataFound ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
+                                color: certificateDataFound ? .green : .orange,
+                                title: "État JIT-Less"
+                            )
+                            Spacer()
+                            Text(certificateDataFound ? "Certificat actif" : "Non configuré")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(certificateDataFound ? .green : .orange)
+                        }
+
+                        if !certificateDataFound {
+                            Button {
+                                Task { await importCertificate() }
+                            } label: {
+                                settingsLabel(
+                                    icon: "doc.badge.key.fill",
+                                    color: .blue,
+                                    title: "Importer un certificat (.p12)"
+                                )
+                            }
+                        } else {
+                            Button(role: .destructive) {
+                                Task { await removeCertificate() }
+                            } label: {
+                                settingsLabel(
+                                    icon: "trash.fill",
+                                    color: .red,
+                                    title: "Supprimer le certificat"
+                                )
+                            }
+                        }
+
+                        if store == .AltStore || store == .SideStore {
+                            Button {
+                                Task { await importCertificateFromSideStore() }
+                            } label: {
+                                settingsLabel(
+                                    icon: "arrow.triangle.2.circlepath.circle.fill",
+                                    color: .indigo,
+                                    title: certificateDataFound
+                                        ? "Actualiser le certificat (\(storeName))"
+                                        : "Importer depuis \(storeName)"
+                                )
+                            }
+                        }
+
+                        NavigationLink {
+                            LCJITLessDiagnoseView()
+                        } label: {
+                            settingsLabel(
+                                icon: "stethoscope",
+                                color: .mint,
+                                title: "Diagnostic JIT-Less"
+                            )
+                        }
+                    } header: {
+                        Text("Signature JIT-Less")
+                    } footer: {
+                        Text("Le mode JIT-Less signe automatiquement vos IPA en local avec votre certificat développeur afin de les exécuter sans ordinateur ni JIT.")
+                    }
+                }
+
+                // MARK: 3. Multitask, Multi-Container & JIT
+                Section {
+                    if #available(iOS 16.1, *) {
+                        NavigationLink {
+                            LCMultitaskSettingView()
+                        } label: {
+                            settingsLabel(
+                                icon: "macwindow.on.rectangle",
+                                color: .purple,
+                                title: "Multitâche & Fenêtres PiP"
+                            )
+                        }
+                    }
+
+                    if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
+                        NavigationLink {
+                            LCMultiLCManagementView()
+                        } label: {
+                            settingsLabel(
+                                icon: "square.on.square.dashed",
+                                color: .cyan,
+                                title: sharedModel.multiLCStatus == 2 ? "Instance secondaire" : "Multi-Conteneurs simultanés"
+                            )
+                        }
+                        .disabled(sharedModel.multiLCStatus == 2)
+                    }
+
+                    Picker(selection: $jitEnabler) {
+                        ForEach(JITEnablerType.allCases) { enablerType in
+                            Text(enablerType.displayName).tag(enablerType)
+                        }
+                    } label: {
+                        settingsLabel(
+                            icon: "bolt.fill",
+                            color: .yellow,
+                            title: "Moteur JIT"
+                        )
+                    }
+
+                    if jitEnabler == .SideJITServer || jitEnabler == .JITStreamerEBLegacy {
+                        HStack {
+                            Text("Serveur JIT")
+                            Spacer()
+                            TextField(
+                                jitEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172",
+                                text: $sideJITServerAddress
+                            )
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        }
+                    }
+
+                    if jitEnabler == .SideJITServer {
+                        HStack {
+                            Text("UDID")
+                            Spacer()
+                            TextField("UDID de l'appareil", text: $deviceUDID)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled(true)
+                        }
+                    }
+
+                    if !sharedModel.arm32EmuApps.isEmpty {
+                        Picker(selection: $selected32BitEmulator) {
+                            Text("Aucun").tag("")
+                            ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
+                                Text(app.appInfo.displayName()).tag(app.appInfo.relativeBundlePath!)
+                            }
+                        } label: {
+                            settingsLabel(icon: "cpu", color: .gray, title: "Émulateur 32-bit")
+                        }
+                    }
+                } header: {
+                    Text("Exécution & Multitâche")
+                }
+
+                // MARK: 4. Interface & Home Screen Customization
+                Section {
+                    Picker(selection: $security.wallpaperTheme) {
+                        ForEach(NotesWallpaperTheme.allCases) { theme in
+                            Text(theme.title).tag(theme)
+                        }
+                    } label: {
+                        settingsLabel(
+                            icon: "sparkles",
+                            color: .pink,
+                            title: "Fond d'écran Apps"
+                        )
+                    }
+
+                    if #available(iOS 18.0, *) {
+                        Toggle(isOn: $darkModeIcon) {
+                            settingsLabel(
+                                icon: "moon.stars.fill",
+                                color: .indigo,
+                                title: "Icônes d'apps en mode sombre"
+                            )
+                        }
+                    }
+
+                    Toggle(isOn: $frameShortIcon) {
+                        settingsLabel(
+                            icon: "app.badge",
+                            color: .orange,
+                            title: "Encadrer les raccourcis WebClip"
+                        )
+                    }
+
+                    if sharedModel.isHiddenAppUnlocked {
+                        Toggle(isOn: $strictHiding) {
+                            settingsLabel(
+                                icon: "eye.trianglebadge.exclamationmark.fill",
+                                color: .red,
+                                title: "Masquage strict des apps cachées"
+                            )
+                        }
+                    }
+                } header: {
+                    Text("Apparence & Écran d'accueil")
+                }
+
+                // MARK: 5. Storage, Data & Behavior
+                Section {
+                    if sharedModel.multiLCStatus != 2 {
+                        NavigationLink {
+                            LCStorageManagementView()
+                        } label: {
+                            settingsLabel(
+                                icon: "internaldrive.fill",
+                                color: .gray,
+                                title: "Gestion du stockage"
+                            )
+                        }
+                    }
+
+                    NavigationLink {
+                        LCDataManagementView()
+                    } label: {
+                        settingsLabel(
+                            icon: "externaldrive.fill.badge.timemachine",
+                            color: .blue,
+                            title: "Données & Sauvegardes"
+                        )
+                    }
+
+                    Toggle(isOn: $silentSwitchApp) {
+                        settingsLabel(
+                            icon: "arrow.left.arrow.right.square.fill",
+                            color: .teal,
+                            title: "Changement d'app sans confirmation"
+                        )
+                    }
+
+                    Toggle(isOn: $silentOpenWebPage) {
+                        settingsLabel(
+                            icon: "safari.fill",
+                            color: .blue,
+                            title: "Ouverture de liens directe"
+                        )
+                    }
+
+                    Toggle(isOn: $dontSignApp) {
+                        settingsLabel(
+                            icon: "nosign",
+                            color: .secondary,
+                            title: "Ne pas signer automatiquement"
+                        )
+                    }
+
+                    Button {
+                        clearNotifications()
+                    } label: {
+                        settingsLabel(
+                            icon: "bell.slash.fill",
+                            color: .red,
+                            title: "Effacer les notifications & badges"
+                        )
+                    }
+                } header: {
+                    Text("Stockage & Comportement")
+                } footer: {
+                    VStack(spacing: 6) {
+                        Text("Note's • Architecture LiveContainer iOS 26")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        Text(LCUtils.getVersionInfo())
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 14)
+                    .padding(.bottom, 92)
+                    .onTapGesture(count: 5) {
+                        sharedModel.developerMode = true
+                    }
+                }
+
+                if sharedModel.developerMode {
+                    Section("Options Développeur") {
+                        Toggle("Injecter les tweaks dans l'hôte", isOn: $injectToLCItself)
+                        Toggle("Ignorer JIT au lancement", isOn: $ignoreJITOnLaunch)
+                        Toggle("Garder l'app sélectionnée en quittant", isOn: $keepSelectedWhenQuit)
+                        Toggle("Attendre le débogueur", isOn: $waitForDebugger)
+                        Toggle("Partager les données privées avec LiveProcess", isOn: $sharePrivateDataWithLiveProcess)
+                        Toggle("Désactiver le watchdog LiveProcess", isOn: $disableLiveProcessWatchdog)
+                        Button("Réinitialiser le cache des symboles") {
+                            LCUtils.appGroupUserDefault.removeObject(forKey: "symbolOffsetCache")
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Réglages")
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .fullScreenCover(isPresented: $showChangePasscodeModal) {
+            ZStack(alignment: .topTrailing) {
+                PasscodeLockView(mode: .changePasscode {
+                    showChangePasscodeModal = false
+                    successInfo = "Votre code secret a bien été mis à jour."
+                    successShow = true
+                })
+                Button {
+                    showChangePasscodeModal = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.primary.opacity(0.75))
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .padding(.top, 16)
+                .padding(.trailing, 20)
+            }
+        }
+        .alert("Erreur", isPresented: $errorShow) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorInfo)
+        }
+        .alert("Succès", isPresented: $successShow) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(successInfo)
+        }
+        .alert("lc.settings.importCertificate".loc, isPresented: $certificateImportAlert.show) {
+            Button("lc.common.ok".loc) { certificateImportAlert.close(result: true) }
+            Button("lc.common.cancel".loc, role: .cancel) { certificateImportAlert.close(result: false) }
+        } message: {
+            Text("lc.settings.importCertificateDesc".loc)
+        }
+        .alert("lc.settings.removeCertificate".loc, isPresented: $certificateRemoveAlert.show) {
+            Button("lc.common.ok".loc, role: .destructive) { certificateRemoveAlert.close(result: true) }
+            Button("lc.common.cancel".loc, role: .cancel) { certificateRemoveAlert.close(result: false) }
+        } message: {
+            Text("lc.settings.removeCertificateDesc".loc)
+        }
+        .alert("lc.settings.importCertFromBuiltinSideStore".loc, isPresented: $certificateImportFromBuiltInSideStoreAlert.show) {
+            Button("lc.common.ok".loc) { certificateImportFromBuiltInSideStoreAlert.close(result: true) }
+            Button("lc.common.cancel".loc, role: .cancel) { certificateImportFromBuiltInSideStoreAlert.close(result: false) }
+        } message: {
+            Text("lc.settings.importCertFromBuiltinSideStoreDesc".loc)
+        }
+        .betterFileImporter(
+            isPresented: $certificateImportFileAlert.show,
+            types: [.p12],
+            multiple: false,
+            callback: { urls in certificateImportFileAlert.close(result: urls.first) },
+            onDismiss: { certificateImportFileAlert.close(result: nil) }
+        )
+        .textFieldAlert(
+            isPresented: $certificateImportPasswordAlert.show,
+            title: "lc.settings.importCertificateInputPassword".loc,
+            text: $certificateImportPasswordAlert.initVal,
+            placeholder: "Mot de passe du certificat",
+            action: { certificateImportPasswordAlert.close(result: $0) },
+            actionCancel: { _ in
+                certificateImportPasswordAlert.close(result: nil)
+                certificateImportPasswordAlert.show = false
+            }
+        )
+        .onAppear {
+            certificateDataFound = (LCSharedUtils.certificatePassword() != nil)
+            if !isViewAppeared {
+                isViewAppeared = true
+                if sharedModel.selectedTab == .settings, let link = sharedModel.deepLink {
+                    sharedModel.deepLink = nil
+                    handleURL(url: link)
+                }
+            }
+        }
+        .onChange(of: sharedModel.deepLink) { link in
+            guard sharedModel.selectedTab == .settings, let link else { return }
+            sharedModel.deepLink = nil
+            handleURL(url: link)
+        }
+    }
+
+    // MARK: - Apple Settings Row Helper
+
+    private func settingsLabel(icon: String, color: Color, title: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 29, height: 29)
+                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Text(title)
+                .font(.system(size: 16))
+                .foregroundColor(.primary)
+        }
+    }
+
+    // MARK: - Certificate & System Logic
+
+    private func clearNotifications() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+        if #available(iOS 16.0, *) {
+            center.setBadgeCount(0)
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = 0
+        }
+        successInfo = "Notifications effacées."
+        successShow = true
+    }
+
+    private func importCertificate() async {
+        guard let doImport = await certificateImportAlert.open(), doImport else { return }
+        guard let certificateURL = await certificateImportFileAlert.open() else { return }
+        guard let certificatePassword = await certificateImportPasswordAlert.open() else { return }
+
+        let certificateData: Data
+        do {
+            certificateData = try Data(contentsOf: certificateURL)
+        } catch {
+            errorInfo = error.localizedDescription
+            errorShow = true
+            return
+        }
+
+        guard LCUtils.getCertTeamId(withKeyData: certificateData, password: certificatePassword) != nil else {
+            errorInfo = "lc.settings.invalidCertError".loc
+            errorShow = true
+            return
+        }
+
+        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
+        LCUtils.appGroupUserDefault.set(certificatePassword, forKey: "LCCertificatePassword")
+        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        certificateDataFound = true
+        UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
+    }
+
+    private func importCertificateFromSideStore() async {
+        if UserDefaults.sideStoreExist() {
+            if let ans = await certificateImportFromBuiltInSideStoreAlert.open(), ans {
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrAccount as String: "signingCertificate",
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne,
+                    kSecAttrService as String: "com.kdt.livecontainer",
+                    kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
+                ]
+                var item: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &item)
+                guard status == errSecSuccess, let data = item as? Data else {
+                    errorInfo = status == errSecItemNotFound
+                        ? "lc.settings.importCertFromBuiltinSideStore.certNotFounndErr".loc
+                        : "Erreur trousseau (\(status))"
+                    errorShow = true
+                    return
+                }
+
+                let passwordQuery: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrAccount as String: "signingCertificatePassword",
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne,
+                    kSecAttrService as String: "com.kdt.livecontainer",
+                    kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
+                ]
+                var passwordItem: CFTypeRef?
+                var password = ""
+                if SecItemCopyMatching(passwordQuery as CFDictionary, &passwordItem) == errSecSuccess,
+                   let pwdData = passwordItem as? Data,
+                   let pwd = String(data: pwdData, encoding: .utf8) {
+                    password = pwd
+                }
+                onSideStoreCertificateCallback(certificateData: data, password: password)
+                return
+            }
+        }
+
+        let storeScheme = (store == .AltStore) ? "altstore-classic" : "sidestore"
+        guard let url = URL(string: "\(storeScheme)://certificate?callback_template=livecontainer%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29") else {
+            return
+        }
+        await UIApplication.shared.open(url)
+    }
+
+    private func onSideStoreCertificateCallback(certificateData: Data, password: String) {
+        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
+        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
+        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        certificateDataFound = true
+        successInfo = "Certificat importé avec succès."
+        successShow = true
+    }
+
+    private func removeCertificate() async {
+        guard let doRemove = await certificateRemoveAlert.open(), doRemove else { return }
+        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateData")
+        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificatePassword")
+        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateUpdateDate")
+        certificateDataFound = false
+        UserDefaults.standard.set(nil, forKey: "LCAppGroupID")
+    }
+
+    func handleURL(url: URL) {
+        if url.host == "certificate",
+           let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            let queryItems = comps.queryItems?.reduce(into: [String: String]()) { $0[$1.name.lowercased()] = $1.value } ?? [:]
+            guard let encodedCert = queryItems["cert"]?.removingPercentEncoding,
+                  let password = queryItems["password"],
+                  let certData = Data(base64Encoded: encodedCert) else { return }
+            onSideStoreCertificateCallback(certificateData: certData, password: password)
+        }
+    }
+}
