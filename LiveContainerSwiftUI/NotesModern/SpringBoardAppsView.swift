@@ -96,6 +96,8 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
 
     var body: some View {
         ZStack {
+            NotesAmbientWallpaper()
+
             // Top-to-bottom SpringBoard Layout
             VStack(spacing: 0) {
                 topGlassHeaderBar
@@ -160,9 +162,9 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
 
-                    // iOS 26 Spotlight "Rechercher" Pill / Page Dots right above Dock
+                    // iOS 26 Spotlight "Rechercher" Pill / Page Dots right above Native Liquid Glass Tab Bar
                     bottomPageAndSpotlightCapsule
-                        .padding(.bottom, 90)
+                        .padding(.bottom, 16)
                 }
             }
         }
@@ -342,27 +344,37 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
 
     private var topGlassHeaderBar: some View {
         HStack(spacing: 10) {
-            // Left: Quick Stealth Lock + JIT-Less Status Pill
+            // Left: Quick Stealth Lock / Local Notes Pill + Zoomed Brand Icon + JIT-Less Status Dot
             Button {
                 security.lockNow(openDecoyDirectly: true)
             } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
+                HStack(spacing: 8) {
+                    Image("NotesBrandIcon")
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .scaleEffect(1.08)
+                        .frame(width: 22, height: 22)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
                     Text("Note's")
-                        .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundColor(.primary)
+
+                    Image(systemName: security.isPasscodeEnabled ? "lock.fill" : "note.text")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
+
                     Circle()
                         .fill(hasCertificate ? Color.green : Color.orange)
                         .frame(width: 6.5, height: 6.5)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7.5)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(
                     Capsule()
-                        .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.6), lineWidth: 0.7)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
                 )
             }
 
@@ -443,10 +455,18 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                             )
                         }
 
-                        Button {
-                            security.lockNow(openDecoyDirectly: false)
-                        } label: {
-                            Label("Verrouiller sur le clavier", systemImage: "lock.circle")
+                        if security.isPasscodeEnabled {
+                            Button {
+                                security.lockNow(openDecoyDirectly: false)
+                            } label: {
+                                Label("Verrouiller sur le clavier", systemImage: "lock.circle")
+                            }
+                        } else {
+                            Button {
+                                security.openLocalNotesScratchpad()
+                            } label: {
+                                Label("Ouvrir le bloc-notes local", systemImage: "note.text")
+                            }
                         }
                     }
                 } label: {
@@ -624,43 +644,41 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     }
 
     private var emptySpringBoardState: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 20) {
             Spacer()
 
             ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .frame(width: 84, height: 84)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.9)
-                    )
-                    .shadow(color: Color.black.opacity(0.10), radius: 14, x: 0, y: 6)
+                Circle()
+                    .fill(Color.orange.opacity(colorScheme == .dark ? 0.18 : 0.14))
+                    .frame(width: 124, height: 124)
+                    .blur(radius: 26)
 
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 1.0, green: 0.64, blue: 0.12),
-                                Color(red: 0.95, green: 0.44, blue: 0.02)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                Image("NotesBrandIcon")
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .scaleEffect(1.08)
+                    .frame(width: 86, height: 86)
+                    .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 16, x: 0, y: 8)
             }
 
-            VStack(spacing: 6) {
-                Text("Aucune application installée")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
+            VStack(spacing: 7) {
+                Text("Votre écran d'accueil est prêt")
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
                     .foregroundColor(.primary)
 
-                Text("Importez un fichier .ipa ou ajoutez un dépôt dans Sources pour garnir votre écran d'accueil.")
+                Text("Importez un fichier .ipa / .tipa ou explorez vos dépôts AltStore dans Sources pour installer vos applications sans limite.")
                     .font(.system(size: 14))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 38)
+                    .padding(.horizontal, 34)
+            }
+
+            HStack(spacing: 8) {
+                emptyFeatureChip(icon: "checkmark.seal.fill", text: "ZSign JIT-Less")
+                emptyFeatureChip(icon: "shippingbox.fill", text: "Multi-Conteneurs")
+                emptyFeatureChip(icon: "macwindow", text: "Multitâche")
             }
 
             if sharedModel.multiLCStatus != 2 {
@@ -672,7 +690,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                             .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                             .foregroundColor(.white)
                             .padding(.horizontal, 18)
-                            .padding(.vertical, 11)
+                            .padding(.vertical, 11.5)
                             .background(
                                 LinearGradient(
                                     colors: [
@@ -696,17 +714,31 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                             .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                             .foregroundColor(.primary)
                             .padding(.horizontal, 18)
-                            .padding(.vertical, 11)
+                            .padding(.vertical, 11.5)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.8))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7))
                     }
                 }
                 .padding(.top, 4)
             }
 
             Spacer()
-            Spacer().frame(height: 82)
+            Spacer().frame(height: 24)
         }
+    }
+
+    private func emptyFeatureChip(icon: String, text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(Color(red: 0.98, green: 0.54, blue: 0.05))
+            Text(text)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5.5)
+        .background(.ultraThinMaterial, in: Capsule())
     }
 
     @ViewBuilder
@@ -1449,20 +1481,18 @@ private struct SpringBoardAppIconCell: View {
             ZStack(alignment: .topLeading) {
                 Button(action: onTapIcon) {
                     ZStack {
-                        let squircle = RoundedRectangle(cornerRadius: 14.5, style: .continuous)
+                        let squircle = RoundedRectangle(cornerRadius: 15, style: .continuous)
 
+                        // Zoomed full-bleed borderless squircle (zero white edge border)
                         Image(uiImage: iconUIImage)
                             .resizable()
                             .interpolation(.high)
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: 62, height: 62)
+                            .scaleEffect(1.10)
+                            .frame(width: 64, height: 64)
                             .clipShape(squircle)
-                            .overlay(
-                                squircle
-                                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.35), lineWidth: 0.6)
-                            )
                             .shadow(
-                                color: Color.black.opacity(colorScheme == .dark ? 0.40 : 0.16),
+                                color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.15),
                                 radius: 7,
                                 x: 0,
                                 y: 4
@@ -1472,7 +1502,7 @@ private struct SpringBoardAppIconCell: View {
                         if model.isSigningInProgress || model.isAppRunning {
                             squircle
                                 .fill(Color.black.opacity(0.48))
-                                .frame(width: 62, height: 62)
+                                .frame(width: 64, height: 64)
                                 .overlay {
                                     if model.isSigningInProgress {
                                         SpringBoardPieProgress(progress: model.signProgress)
@@ -1506,7 +1536,7 @@ private struct SpringBoardAppIconCell: View {
                                 }
                             }
                         }
-                        .frame(width: 62, height: 62)
+                        .frame(width: 64, height: 64)
                     }
                 }
                 .buttonStyle(SpringBoardIconPressStyle())

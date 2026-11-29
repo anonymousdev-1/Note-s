@@ -183,13 +183,13 @@
         return _cachedIconDark;
     }
     
-    // check if icon is cached on disk
+    // check if icon is cached on disk (borderless full-bleed cache)
     UIImage* uiIcon;
     NSString* cachedIconPath;
     if(isDarkIcon) {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDark.png"];
+        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconNoBorderDark.png"];
     } else {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLight.png"];
+        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconNoBorderLight.png"];
     }
     NSURL* cachedIconUrl = [NSURL fileURLWithPath:cachedIconPath];
     
@@ -198,9 +198,9 @@
         uiIcon = [UIImage imageWithCGImage:imageRef];
     }
     
-    // generate and save icon cache to disk
+    // generate and save icon cache to disk without IconServices border/mask padding
     if(!uiIcon) {
-        uiIcon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:isDarkIcon hasBorder:YES];
+        uiIcon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:isDarkIcon hasBorder:NO];
         saveCGImage([uiIcon CGImage], cachedIconUrl);
     }
     
@@ -218,8 +218,12 @@
 - (void)clearIconCache {
     NSString* lightModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLight.png"];
     NSString* darkModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDark.png"];
+    NSString* nbLightPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconNoBorderLight.png"];
+    NSString* nbDarkPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconNoBorderDark.png"];
     [NSFileManager.defaultManager removeItemAtPath:lightModeIconPath error:nil];
     [NSFileManager.defaultManager removeItemAtPath:darkModeIconPath error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:nbLightPath error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:nbDarkPath error:nil];
     [self setCachedColor:nil];
     [self setCachedColorDark:nil];
     _cachedIcon = nil;

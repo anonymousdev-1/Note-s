@@ -3,11 +3,11 @@
 //  Note's
 //
 
-import Foundation
-import SwiftUI
-import LocalAuthentication
 import CryptoKit
+import Foundation
+import LocalAuthentication
 import Security
+import SwiftUI
 import UIKit
 
 enum NotesGateState: Equatable {
@@ -15,6 +15,54 @@ enum NotesGateState: Equatable {
     case keypadLocked
     case decoyNotes
     case unlocked
+}
+
+enum NotesAppearanceMode: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case light = "light"
+    case dark = "dark"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "Automatique"
+        case .light: return "Clair"
+        case .dark: return "Sombre"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .auto: return "Auto"
+        case .light: return "Clair"
+        case .dark: return "Sombre"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .auto: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.stars.fill"
+        }
+    }
+
+    var swiftUIColorScheme: ColorScheme? {
+        switch self {
+        case .auto: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var uiUserInterfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .auto: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
 }
 
 enum NotesAutoLockDelay: Int, CaseIterable, Identifiable {
@@ -65,6 +113,18 @@ final class NotesSecurityManager: ObservableObject {
     @Published var showPrivacyBlur: Bool = false
     @Published var biometricTypeString: String = "Face ID"
 
+    /// Whether passcode lock protection is active. Users can disable it or skip code setup completely!
+    @Published var isPasscodeEnabled: Bool {
+        didSet { UserDefaults.standard.set(isPasscodeEnabled, forKey: Self.keyPasscodeEnabled) }
+    }
+
+    @Published var appearanceMode: NotesAppearanceMode {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.keyAppearanceMode)
+            applyAppearanceToAllWindows(animated: true)
+        }
+    }
+
     @Published var biometricsEnabled: Bool {
         didSet { UserDefaults.standard.set(biometricsEnabled, forKey: Self.keyBiometrics) }
     }
@@ -91,10 +151,11 @@ final class NotesSecurityManager: ObservableObject {
 
     private static let keychainService = "com.notes.vault.security.v1"
     private static let keychainAccountHash = "passcode_sha256"
-    private static let keychainAccountSalt = "passcode_salt"
-    private static let keychainAccountLength = "passcode_len"
-
     private static let fallbackVaultFile = "notes_security_vault.plist"
+
+    private static let keyPasscodeEnabled = "NotesSec_PasscodeEnabled"
+    private static let keyInitialChoiceDone = "NotesSec_InitialChoiceDone"
+    private static let keyAppearanceMode = "NotesSec_AppearanceMode"
     private static let keyBiometrics = "NotesSec_BiometricsEnabled"
     private static let keyStealthLaunch = "NotesSec_StealthLaunchNotes"
     private static let keyWrongOpensDecoy = "NotesSec_WrongOpensDecoy"
@@ -123,6 +184,13 @@ final class NotesSecurityManager: ObservableObject {
             defaults.set(false, forKey: Self.keyStealthLaunch)
         }
 
+        let existingRecord = Self.readVaultRecordStatic()
+        if defaults.object(forKey: Self.keyPasscodeEnabled) == nil {
+            defaults.set(existingRecord != nil, forKey: Self.keyPasscodeEnabled)
+        }
+
+        self.isPasscodeEnabled = defaults.bool(forKey: Self.keyPasscodeEnabled)
+        self.appearanceMode = NotesAppearanceMode(rawValue: defaults.string(forKey: Self.keyAppearanceMode) ?? "") ?? .auto
         self.biometricsEnabled = defaults.bool(forKey: Self.keyBiometrics)
         self.stealthLaunchIntoNotes = defaults.bool(forKey: Self.keyStealthLaunch)
         self.wrongCodeOpensDecoy = defaults.bool(forKey: Self.keyWrongOpensDecoy)
@@ -132,17 +200,49 @@ final class NotesSecurityManager: ObservableObject {
 
         refreshBiometricType()
 
-        if let record = loadVaultRecord() {
+        let hasDoneInitial = defaults.bool(forKey: Self.keyInitialChoiceDone)
+        if let record = existingRecord {
             self.passcodeLength = max(4, min(8, record.length))
-            self.gateState = self.stealthLaunchIntoNotes ? .decoyNotes : .keypadLocked
+            if self.isPasscodeEnabled {
+                self.gateState = self.stealthLaunchIntoNotes ? .decoyNotes : .keypadLocked
+            } else {
+                self.gateState = .unlocked
+            }
+        } else if hasDoneInitial {
+            // User explicitly chose "No Passcode"
+            self.isPasscodeEnabled = false
+            self.passcodeLength = 4
+            self.gateState = .unlocked
         } else {
             self.passcodeLength = 4
             self.gateState = .onboarding
         }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.applyAppearanceToAllWindows(animated: false)
+        }
     }
 
     var hasPasscodeConfigured: Bool {
-        loadVaultRecord() != nil
+        isPasscodeEnabled && loadVaultRecord() != nil
+    }
+
+    // MARK: - Global Window Appearance (Auto / Clair / Sombre)
+
+    func applyAppearanceToAllWindows(animated: Bool = false) {
+        let targetStyle = appearanceMode.uiUserInterfaceStyle
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                if animated {
+                    UIView.transition(with: window, duration: 0.22, options: .transitionCrossDissolve) {
+                        window.overrideUserInterfaceStyle = targetStyle
+                    }
+                } else {
+                    window.overrideUserInterfaceStyle = targetStyle
+                }
+            }
+        }
     }
 
     func refreshBiometricType() {
@@ -168,7 +268,30 @@ final class NotesSecurityManager: ObservableObject {
         return ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
     }
 
-    // MARK: - Passcode Storage & Verification
+    // MARK: - Passcode Management & Optional No-Passcode Mode
+
+    func skipPasscodeAndContinue() {
+        UserDefaults.standard.set(true, forKey: Self.keyInitialChoiceDone)
+        isPasscodeEnabled = false
+        clearStoredVaultRecord()
+        let impact = UIImpactFeedbackGenerator(style: .medium)
+        impact.impactOccurred()
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+            gateState = .unlocked
+        }
+    }
+
+    func disablePasscodeProtection() {
+        UserDefaults.standard.set(true, forKey: Self.keyInitialChoiceDone)
+        isPasscodeEnabled = false
+        biometricsEnabled = false
+        clearStoredVaultRecord()
+        let gen = UINotificationFeedbackGenerator()
+        gen.notificationOccurred(.success)
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) {
+            gateState = .unlocked
+        }
+    }
 
     func saveNewPasscode(_ digits: String) -> Bool {
         let filtered = digits.filter(\.isNumber)
@@ -180,6 +303,8 @@ final class NotesSecurityManager: ObservableObject {
 
         saveVaultRecord(record)
         self.passcodeLength = filtered.count
+        self.isPasscodeEnabled = true
+        UserDefaults.standard.set(true, forKey: Self.keyInitialChoiceDone)
         return true
     }
 
@@ -191,8 +316,6 @@ final class NotesSecurityManager: ObservableObject {
         return candidateHash == record.hash
     }
 
-    /// Evaluates code entered on the circular lock screen keypad.
-    /// Returns true if unlocked, false if rejected (or redirected to Notes decoy).
     func evaluateKeypadSubmission(_ code: String) -> Bool {
         if verifyPasscode(code) {
             let gen = UINotificationFeedbackGenerator()
@@ -216,8 +339,8 @@ final class NotesSecurityManager: ObservableObject {
         }
     }
 
-    /// Checks if text typed in Apple Notes Search (`1234`) or Note Editor (`1234=`) unlocks the vault.
     func checkSecretUnlockFromNotesSearch(_ query: String) -> Bool {
+        guard isPasscodeEnabled else { return false }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if verifyPasscode(trimmed) {
             unlockFromDecoy()
@@ -226,13 +349,11 @@ final class NotesSecurityManager: ObservableObject {
         return false
     }
 
-    /// Checks if text in a note ends with or contains `<passcode>=` and returns stripped text if unlocked.
     func checkAndStripSecretTokenInNote(_ text: String) -> String? {
-        guard let record = loadVaultRecord() else { return nil }
-        let targetLen = record.length + 1 // digits + "="
+        guard isPasscodeEnabled, let record = loadVaultRecord() else { return nil }
+        let targetLen = record.length + 1
         guard text.count >= targetLen else { return nil }
 
-        // Check suffix `<digits>=` or line ending `<digits>=`
         if text.hasSuffix("=") {
             let withoutEq = String(text.dropLast())
             let suffixDigits = String(withoutEq.suffix(record.length))
@@ -265,9 +386,22 @@ final class NotesSecurityManager: ObservableObject {
         }
     }
 
+    func openLocalNotesScratchpad() {
+        lockNow(openDecoyDirectly: true)
+    }
+
     func lockNow(openDecoyDirectly: Bool? = nil) {
         let impact = UIImpactFeedbackGenerator(style: .medium)
         impact.impactOccurred()
+        if !hasPasscodeConfigured {
+            // Even without passcode, allow opening local Notes pad if explicitly requested
+            if openDecoyDirectly == true {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.85)) {
+                    gateState = .decoyNotes
+                }
+            }
+            return
+        }
         let useDecoy = openDecoyDirectly ?? stealthLaunchIntoNotes
         withAnimation(.spring(response: 0.38, dampingFraction: 0.85)) {
             gateState = useDecoy ? .decoyNotes : .keypadLocked
@@ -289,7 +423,7 @@ final class NotesSecurityManager: ObservableObject {
         do {
             let success = try await context.evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: "Déverrouiller votre espace privé Note's"
+                localizedReason: "Déverrouiller Note's"
             )
             if success {
                 let gen = UINotificationFeedbackGenerator()
@@ -299,16 +433,18 @@ final class NotesSecurityManager: ObservableObject {
                 }
                 return true
             }
-        } catch {
-            // Cancelled or failed; remain locked
-        }
+        } catch {}
         return false
     }
 
     // MARK: - Scene Phase & Multitasking Privacy
 
     func handleScenePhase(_ phase: ScenePhase) {
-        guard hasPasscodeConfigured else { return }
+        applyAppearanceToAllWindows(animated: false)
+        guard hasPasscodeConfigured else {
+            showPrivacyBlur = false
+            return
+        }
         switch phase {
         case .active:
             withAnimation(.easeOut(duration: 0.18)) {
@@ -350,7 +486,7 @@ final class NotesSecurityManager: ObservableObject {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private var fallbackVaultURL: URL? {
+    private static var fallbackVaultURLStatic: URL? {
         guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
@@ -362,11 +498,10 @@ final class NotesSecurityManager: ObservableObject {
             var mutableDir = dir
             try? mutableDir.setResourceValues(rv)
         }
-        return dir.appendingPathComponent(Self.fallbackVaultFile)
+        return dir.appendingPathComponent(fallbackVaultFile)
     }
 
     private func saveVaultRecord(_ record: VaultRecord) {
-        // 1. Save to iOS Keychain
         if let encoded = try? PropertyListEncoder().encode(record) {
             let deleteQuery: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -384,19 +519,33 @@ final class NotesSecurityManager: ObservableObject {
             ]
             SecItemAdd(addQuery as CFDictionary, nil)
 
-            // 2. Mirror to Application Support file (protected, excluded from iCloud backup)
-            // so certificate refreshes or bundle re-signs never lock the user out.
-            if let fileURL = fallbackVaultURL {
+            if let fileURL = Self.fallbackVaultURLStatic {
                 try? encoded.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
         }
     }
 
-    private func loadVaultRecord() -> VaultRecord? {
-        let query: [String: Any] = [
+    private func clearStoredVaultRecord() {
+        let deleteQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: Self.keychainAccountHash,
+            kSecAttrAccount as String: Self.keychainAccountHash
+        ]
+        SecItemDelete(deleteQuery as CFDictionary)
+        if let fileURL = Self.fallbackVaultURLStatic {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    private func loadVaultRecord() -> VaultRecord? {
+        Self.readVaultRecordStatic()
+    }
+
+    private static func readVaultRecordStatic() -> VaultRecord? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccountHash,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -408,7 +557,7 @@ final class NotesSecurityManager: ObservableObject {
             return record
         }
 
-        if let fileURL = fallbackVaultURL,
+        if let fileURL = fallbackVaultURLStatic,
            let data = try? Data(contentsOf: fileURL),
            let record = try? PropertyListDecoder().decode(VaultRecord.self, from: data) {
             return record

@@ -2,16 +2,19 @@
 //  LocalAppleNotesDecoyView.swift
 //  Note's
 //
-//  Authentic Apple Notes Decoy Experience (100% Local on iPhone — No iCloud)
+//  Redesigned iOS 26 Apple Notes Decoy Experience (100% Local on iPhone — Zero iCloud)
+//  Features: Smart Bento Tiles, Custom Folder Icons, List & Gallery Paper Views,
+//            Ruled/Grid Paper Textures, Interactive Checklists & Stealth Secret Unlock.
 //
 
 import SwiftUI
 import UIKit
 
-private let appleNotesAccent = Color(red: 0.96, green: 0.63, blue: 0.08)
-
 enum LocalNotesFilterScope: Hashable {
     case allNotes
+    case pinnedOnly
+    case checklistsOnly
+    case todayOnly
     case folder(UUID)
     case recentlyDeleted
 }
@@ -19,26 +22,36 @@ enum LocalNotesFilterScope: Hashable {
 struct LocalAppleNotesDecoyView: View {
     @ObservedObject var store = LocalNotesStore.shared
     @ObservedObject var security = NotesSecurityManager.shared
+    @Environment(\.colorScheme) private var colorScheme
 
-    @State private var selectedScope: LocalNotesFilterScope? = .allNotes
-    @State private var searchText: String = ""
-    @State private var showingNewFolderAlert = false
-    @State private var newFolderName = ""
+    @State private var selectedScope: LocalNotesFilterScope? = nil
+    @State private var showingNewFolderSheet = false
     @State private var activeEditorNoteID: UUID? = nil
     @State private var showingEditorSheet = false
     @State private var showingUnlockKeypadSheet = false
 
+    private var notesTint: Color {
+        colorScheme == .dark
+            ? Color(red: 1.0, green: 0.80, blue: 0.12)
+            : Color(red: 0.90, green: 0.58, blue: 0.0)
+    }
+
     var body: some View {
         NavigationView {
-            LocalNotesFolderSidebar(
+            LocalNotesFoldersHomeView(
                 selectedScope: $selectedScope,
-                showingNewFolderAlert: $showingNewFolderAlert,
+                showingNewFolderSheet: $showingNewFolderSheet,
+                notesTint: notesTint,
                 onCreateQuickNote: {
                     let created = store.createNote(in: LocalNoteFolder.defaultNotesFolderID)
                     activeEditorNoteID = created.id
                     showingEditorSheet = true
                 },
                 onSecretHeaderHold: {
+                    guard security.hasPasscodeConfigured else {
+                        security.unlockFromDecoy()
+                        return
+                    }
                     let impact = UIImpactFeedbackGenerator(style: .rigid)
                     impact.impactOccurred()
                     showingUnlockKeypadSheet = true
@@ -46,19 +59,10 @@ struct LocalAppleNotesDecoyView: View {
             )
         }
         .navigationViewStyle(StackNavigationViewStyle())
-        .tint(appleNotesAccent)
-        .accentColor(appleNotesAccent)
-        .alert("Nouveau dossier", isPresented: $showingNewFolderAlert) {
-            TextField("Nom du dossier", text: $newFolderName)
-            Button("Annuler", role: .cancel) {
-                newFolderName = ""
-            }
-            Button("Enregistrer") {
-                store.addFolder(name: newFolderName)
-                newFolderName = ""
-            }
-        } message: {
-            Text("Ce dossier sera enregistré uniquement en local sur votre iPhone.")
+        .tint(notesTint)
+        .accentColor(notesTint)
+        .sheet(isPresented: $showingNewFolderSheet) {
+            NewLocalFolderSheet(notesTint: notesTint)
         }
         .sheet(isPresented: $showingEditorSheet, onDismiss: {
             if let noteID = activeEditorNoteID {
@@ -68,12 +72,14 @@ struct LocalAppleNotesDecoyView: View {
         }) {
             if let noteID = activeEditorNoteID {
                 NavigationView {
-                    LocalNoteEditorView(noteID: noteID, onDismissEditor: {
-                        showingEditorSheet = false
-                    })
+                    LocalNoteEditorView(
+                        noteID: noteID,
+                        notesTint: notesTint,
+                        onDismissEditor: { showingEditorSheet = false }
+                    )
                 }
-                .tint(appleNotesAccent)
-                .accentColor(appleNotesAccent)
+                .tint(notesTint)
+                .accentColor(notesTint)
             }
         }
         .fullScreenCover(isPresented: $showingUnlockKeypadSheet) {
@@ -97,270 +103,544 @@ struct LocalAppleNotesDecoyView: View {
     }
 }
 
-// MARK: - Folders Root ("Sur mon iPhone")
+// MARK: - Redesigned iOS 26 Folders Home ("Dossiers")
 
-private struct LocalNotesFolderSidebar: View {
+private struct LocalNotesFoldersHomeView: View {
     @ObservedObject var store = LocalNotesStore.shared
     @ObservedObject var security = NotesSecurityManager.shared
+    @Environment(\.colorScheme) private var colorScheme
 
     @Binding var selectedScope: LocalNotesFilterScope?
-    @Binding var showingNewFolderAlert: Bool
+    @Binding var showingNewFolderSheet: Bool
+    let notesTint: Color
     var onCreateQuickNote: () -> Void
     var onSecretHeaderHold: () -> Void
 
     @State private var folderSearchText = ""
 
+    private let bentoColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            List {
-                Section {
-                    NavigationLink(
-                        tag: LocalNotesFilterScope.allNotes,
-                        selection: $selectedScope
-                    ) {
-                        LocalNotesListScreen(
-                            scope: .allNotes,
-                            title: "Toutes les notes",
-                            onSecretHeaderHold: onSecretHeaderHold
-                        )
-                    } label: {
-                        folderRow(
-                            icon: "folder",
-                            title: "Toutes sur mon iPhone",
-                            count: store.activeNotesCount
-                        )
-                    }
+            Color(UIColor.systemGroupedBackground)
+                .ignoresSafeArea()
 
-                    ForEach(store.folders) { folder in
-                        NavigationLink(
-                            tag: LocalNotesFilterScope.folder(folder.id),
-                            selection: $selectedScope
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    // Hidden Programmatic NavigationLinks for Smart Tiles & Folders
+                    hiddenScopeLinks
+
+                    // 2x2 iOS 26 Smart Notes Bento Grid
+                    LazyVGrid(columns: bentoColumns, spacing: 12) {
+                        smartBentoTile(
+                            title: "Toutes",
+                            count: store.activeNotesCount,
+                            icon: "tray.full.fill",
+                            color: Color(red: 0.95, green: 0.63, blue: 0.05)
                         ) {
-                            LocalNotesListScreen(
-                                scope: .folder(folder.id),
-                                title: folder.name,
-                                onSecretHeaderHold: onSecretHeaderHold
-                            )
-                        } label: {
-                            folderRow(
-                                icon: folder.systemImage,
-                                title: folder.name,
-                                count: store.countForFolder(folder.id)
-                            )
+                            selectedScope = .allNotes
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if folder.id != LocalNoteFolder.defaultNotesFolderID {
-                                Button(role: .destructive) {
-                                    store.deleteFolder(folder)
-                                } label: {
-                                    Label("Supprimer", systemImage: "trash")
+
+                        smartBentoTile(
+                            title: "Épinglées",
+                            count: store.pinnedNotesCount,
+                            icon: "pin.fill",
+                            color: Color(red: 0.96, green: 0.44, blue: 0.12)
+                        ) {
+                            selectedScope = .pinnedOnly
+                        }
+
+                        smartBentoTile(
+                            title: "Listes",
+                            count: store.checklistNotesCount,
+                            icon: "checklist",
+                            color: Color(red: 0.18, green: 0.72, blue: 0.42)
+                        ) {
+                            selectedScope = .checklistsOnly
+                        }
+
+                        smartBentoTile(
+                            title: "Aujourd'hui",
+                            count: store.todayNotesCount,
+                            icon: "sun.max.fill",
+                            color: Color(red: 0.20, green: 0.56, blue: 0.98)
+                        ) {
+                            selectedScope = .todayOnly
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 6)
+
+                    // "Sur mon iPhone" Local Folders Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Sur mon iPhone")
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .foregroundColor(.primary)
+                                .onLongPressGesture(minimumDuration: 1.0) {
+                                    onSecretHeaderHold()
+                                }
+                            Spacer()
+                            Text("Local")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundColor(notesTint)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(notesTint.opacity(0.14), in: Capsule())
+                        }
+                        .padding(.horizontal, 22)
+
+                        VStack(spacing: 0) {
+                            folderCardRow(
+                                icon: "folder.fill",
+                                iconColor: notesTint,
+                                title: "Toutes sur mon iPhone",
+                                count: store.activeNotesCount
+                            ) {
+                                selectedScope = .allNotes
+                            }
+
+                            ForEach(Array(store.folders.enumerated()), id: \.element.id) { idx, folder in
+                                Divider().padding(.leading, 56)
+                                folderCardRow(
+                                    icon: folder.systemImage,
+                                    iconColor: notesTint,
+                                    title: folder.name,
+                                    count: store.countForFolder(folder.id)
+                                ) {
+                                    selectedScope = .folder(folder.id)
+                                }
+                                .contextMenu {
+                                    if folder.id != LocalNoteFolder.defaultNotesFolderID {
+                                        Button(role: .destructive) {
+                                            store.deleteFolder(folder)
+                                        } label: {
+                                            Label("Supprimer le dossier", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            }
+
+                            if store.deletedNotesCount > 0 {
+                                Divider().padding(.leading, 56)
+                                folderCardRow(
+                                    icon: "trash.fill",
+                                    iconColor: .secondary,
+                                    title: "Supprimées récemment",
+                                    count: store.deletedNotesCount
+                                ) {
+                                    selectedScope = .recentlyDeleted
                                 }
                             }
                         }
-                    }
+                        .background(
+                            Color(UIColor.secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        )
+                        .padding(.horizontal, 18)
 
-                    if store.deletedNotesCount > 0 {
-                        NavigationLink(
-                            tag: LocalNotesFilterScope.recentlyDeleted,
-                            selection: $selectedScope
-                        ) {
-                            LocalNotesListScreen(
-                                scope: .recentlyDeleted,
-                                title: "Supprimées récemment",
-                                onSecretHeaderHold: onSecretHeaderHold
-                            )
-                        } label: {
-                            folderRow(
-                                icon: "trash",
-                                title: "Supprimées récemment",
-                                count: store.deletedNotesCount
-                            )
-                        }
+                        Text("Vos notes sont stockées à 100 % en local sur cet iPhone, sans iCloud.")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary.opacity(0.75))
+                            .padding(.horizontal, 24)
                     }
-                } header: {
-                    HStack(spacing: 6) {
-                        Text("Sur mon iPhone")
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundColor(.primary)
-                            .textCase(nil)
-                            .onLongPressGesture(minimumDuration: 1.1) {
-                                onSecretHeaderHold()
-                            }
-                        Spacer()
-                    }
-                    .padding(.bottom, 4)
-                } footer: {
-                    Text("Stockage 100 % local sur cet appareil • Aucune synchronisation iCloud")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(.secondary.opacity(0.75))
                 }
-            }
-            .listStyle(.insetGrouped)
-            .searchable(text: $folderSearchText, prompt: "Rechercher")
-            .onChange(of: folderSearchText) { newValue in
-                if security.checkSecretUnlockFromNotesSearch(newValue) {
-                    folderSearchText = ""
-                }
+                .padding(.bottom, 105)
             }
 
-            // Bottom Apple Notes Toolbar
+            // Floating iOS 26 Glass Bottom Compose Pill
             HStack {
                 Button {
-                    showingNewFolderAlert = true
+                    showingNewFolderSheet = true
                 } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundColor(appleNotesAccent)
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 17, weight: .semibold))
+                        Text("Dossier")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundColor(notesTint)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
                 }
 
                 Spacer()
 
                 Text("\(store.activeNotesCount) note\(store.activeNotesCount > 1 ? "s" : "")")
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundColor(.secondary)
+                    .onLongPressGesture(minimumDuration: 1.0) {
+                        onSecretHeaderHold()
+                    }
 
                 Spacer()
 
-                Button {
-                    onCreateQuickNote()
-                } label: {
+                Button(action: onCreateQuickNote) {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundColor(appleNotesAccent)
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 1.0, green: 0.72, blue: 0.12),
+                                    Color(red: 0.94, green: 0.54, blue: 0.02)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: Circle()
+                        )
+                        .shadow(color: Color.orange.opacity(0.35), radius: 8, x: 0, y: 4)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial)
-            .overlay(alignment: .top) {
-                Divider().opacity(0.45)
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(
+                LinearGradient(
+                    colors: [
+                        Color(UIColor.systemGroupedBackground).opacity(0.0),
+                        Color(UIColor.systemGroupedBackground).opacity(0.92)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
         }
         .navigationTitle("Dossiers")
+        .toolbar {
+            if !security.hasPasscodeConfigured {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        security.unlockFromDecoy()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("Note's")
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        }
+                    }
+                }
+            }
+        }
+        .searchable(text: $folderSearchText, prompt: "Rechercher dans vos notes")
+        .onChange(of: folderSearchText) { newValue in
+            if security.checkSecretUnlockFromNotesSearch(newValue) {
+                folderSearchText = ""
+            }
+        }
     }
 
-    private func folderRow(icon: String, title: String, count: Int) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundColor(appleNotesAccent)
-                .frame(width: 24)
-            Text(title)
-                .font(.system(size: 16.5, weight: .regular))
-                .foregroundColor(.primary)
-            Spacer()
-            Text("\(count)")
-                .font(.system(size: 16, weight: .regular))
-                .foregroundColor(.secondary)
+    @ViewBuilder
+    private var hiddenScopeLinks: some View {
+        Group {
+            NavigationLink(
+                tag: LocalNotesFilterScope.allNotes,
+                selection: $selectedScope,
+                destination: { LocalNotesCollectionView(scope: .allNotes, title: "Toutes les notes", notesTint: notesTint, onSecretHeaderHold: onSecretHeaderHold) },
+                label: { EmptyView() }
+            )
+            NavigationLink(
+                tag: LocalNotesFilterScope.pinnedOnly,
+                selection: $selectedScope,
+                destination: { LocalNotesCollectionView(scope: .pinnedOnly, title: "Épinglées", notesTint: notesTint, onSecretHeaderHold: onSecretHeaderHold) },
+                label: { EmptyView() }
+            )
+            NavigationLink(
+                tag: LocalNotesFilterScope.checklistsOnly,
+                selection: $selectedScope,
+                destination: { LocalNotesCollectionView(scope: .checklistsOnly, title: "Listes à cocher", notesTint: notesTint, onSecretHeaderHold: onSecretHeaderHold) },
+                label: { EmptyView() }
+            )
+            NavigationLink(
+                tag: LocalNotesFilterScope.todayOnly,
+                selection: $selectedScope,
+                destination: { LocalNotesCollectionView(scope: .todayOnly, title: "Aujourd'hui", notesTint: notesTint, onSecretHeaderHold: onSecretHeaderHold) },
+                label: { EmptyView() }
+            )
+            NavigationLink(
+                tag: LocalNotesFilterScope.recentlyDeleted,
+                selection: $selectedScope,
+                destination: { LocalNotesCollectionView(scope: .recentlyDeleted, title: "Supprimées récemment", notesTint: notesTint, onSecretHeaderHold: onSecretHeaderHold) },
+                label: { EmptyView() }
+            )
+            ForEach(store.folders) { folder in
+                NavigationLink(
+                    tag: LocalNotesFilterScope.folder(folder.id),
+                    selection: $selectedScope,
+                    destination: { LocalNotesCollectionView(scope: .folder(folder.id), title: folder.name, notesTint: notesTint, onSecretHeaderHold: onSecretHeaderHold) },
+                    label: { EmptyView() }
+                )
+            }
         }
-        .padding(.vertical, 2)
+        .hidden()
+        .frame(height: 0)
+    }
+
+    private func smartBentoTile(title: String, count: Int, icon: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    ZStack {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 34, height: 34)
+                        Image(systemName: icon)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                    Spacer()
+                    Text("\(count)")
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .foregroundColor(.primary)
+                }
+
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .foregroundColor(.secondary)
+            }
+            .padding(14)
+            .background(
+                Color(UIColor.secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func folderCardRow(icon: String, iconColor: Color, title: String, count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(iconColor)
+                    .frame(width: 28, height: 28)
+                    .background(iconColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                Text(title)
+                    .font(.system(size: 16.5, weight: .medium))
+                    .foregroundColor(.primary)
+
+                Spacer()
+
+                Text("\(count)")
+                    .font(.system(size: 15.5, weight: .regular, design: .rounded))
+                    .foregroundColor(.secondary)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.5))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
-// MARK: - Notes List inside Folder / All Notes
+// MARK: - New Folder Sheet with Custom Icon Picker
 
-private struct LocalNotesListScreen: View {
+private struct NewLocalFolderSheet: View {
+    @ObservedObject var store = LocalNotesStore.shared
+    let notesTint: Color
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var selectedIcon = "folder.fill"
+
+    private let icons = [
+        "folder.fill", "lightbulb.fill", "bookmark.fill", "cart.fill",
+        "briefcase.fill", "star.fill", "heart.fill", "graduationcap.fill",
+        "house.fill", "airplane", "music.note", "lock.doc.fill"
+    ]
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("Nom du dossier") {
+                    TextField("Ex: Projets personnels", text: $name)
+                }
+
+                Section("Icône") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 14) {
+                        ForEach(icons, id: \.self) { ic in
+                            Button {
+                                selectedIcon = ic
+                            } label: {
+                                Image(systemName: ic)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(selectedIcon == ic ? .white : notesTint)
+                                    .frame(width: 42, height: 42)
+                                    .background(
+                                        selectedIcon == ic ? notesTint : notesTint.opacity(0.12),
+                                        in: Circle()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .navigationTitle("Nouveau dossier")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Créer") {
+                        store.addFolder(name: name, icon: selectedIcon)
+                        dismiss()
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .tint(notesTint)
+    }
+}
+
+// MARK: - Notes Collection (List View + Gallery Paper Cards View)
+
+private struct LocalNotesCollectionView: View {
     @ObservedObject var store = LocalNotesStore.shared
     @ObservedObject var security = NotesSecurityManager.shared
 
     let scope: LocalNotesFilterScope
     let title: String
+    let notesTint: Color
     var onSecretHeaderHold: () -> Void
 
+    @AppStorage("LocalNotesGalleryMode") private var isGalleryMode = false
     @State private var searchText: String = ""
     @State private var selectedNoteIDForPush: UUID? = nil
     @State private var moveTargetNoteID: UUID? = nil
     @State private var showMoveFolderDialog = false
+
+    private let galleryColumns = [
+        GridItem(.flexible(), spacing: 14),
+        GridItem(.flexible(), spacing: 14)
+    ]
 
     private var filteredNotes: [LocalNoteItem] {
         let base: [LocalNoteItem]
         switch scope {
         case .allNotes:
             base = store.notes.filter { !$0.isDeleted }
+        case .pinnedOnly:
+            base = store.notes.filter { !$0.isDeleted && $0.isPinned }
+        case .checklistsOnly:
+            base = store.notes.filter { !$0.isDeleted && $0.hasChecklists }
+        case .todayOnly:
+            base = store.notes.filter { !$0.isDeleted && Calendar.current.isDateInToday($0.updatedAt) }
         case .folder(let fid):
             base = store.notes.filter { !$0.isDeleted && $0.folderID == fid }
         case .recentlyDeleted:
             base = store.notes.filter { $0.isDeleted }
         }
 
-        let sorted = base.sorted { $0.updatedAt > $1.updatedAt }
+        let sorted = base.sorted {
+            if $0.isPinned != $1.isPinned { return $0.isPinned && !$1.isPinned }
+            return $0.updatedAt > $1.updatedAt
+        }
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return sorted }
-        return sorted.filter {
-            $0.content.localizedCaseInsensitiveContains(trimmed)
-        }
-    }
-
-    private var pinnedNotes: [LocalNoteItem] {
-        guard scope != .recentlyDeleted else { return [] }
-        return filteredNotes.filter { $0.isPinned }
-    }
-
-    private var todayNotes: [LocalNoteItem] {
-        let unpinned = scope == .recentlyDeleted ? filteredNotes : filteredNotes.filter { !$0.isPinned }
-        return unpinned.filter { Calendar.current.isDateInToday($0.updatedAt) }
-    }
-
-    private var recentWeekNotes: [LocalNoteItem] {
-        let unpinned = scope == .recentlyDeleted ? filteredNotes : filteredNotes.filter { !$0.isPinned }
-        let sevenDaysAgo = Date().addingTimeInterval(-86400 * 7)
-        return unpinned.filter {
-            !Calendar.current.isDateInToday($0.updatedAt) && $0.updatedAt >= sevenDaysAgo
-        }
-    }
-
-    private var olderNotes: [LocalNoteItem] {
-        let unpinned = scope == .recentlyDeleted ? filteredNotes : filteredNotes.filter { !$0.isPinned }
-        let sevenDaysAgo = Date().addingTimeInterval(-86400 * 7)
-        return unpinned.filter {
-            !Calendar.current.isDateInToday($0.updatedAt) && $0.updatedAt < sevenDaysAgo
-        }
+        return sorted.filter { $0.combinedSearchableText.localizedCaseInsensitiveContains(trimmed) }
     }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Group {
-                if filteredNotes.isEmpty {
-                    VStack(spacing: 12) {
-                        Spacer()
+            Color(UIColor.systemGroupedBackground)
+                .ignoresSafeArea()
+
+            if filteredNotes.isEmpty {
+                VStack(spacing: 14) {
+                    Spacer()
+                    ZStack {
+                        Circle()
+                            .fill(notesTint.opacity(0.12))
+                            .frame(width: 72, height: 72)
                         Image(systemName: scope == .recentlyDeleted ? "trash" : "note.text")
-                            .font(.system(size: 42, weight: .light))
-                            .foregroundColor(.secondary.opacity(0.45))
-                        Text(scope == .recentlyDeleted ? "Aucune note supprimée" : "Aucune note")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 30, weight: .medium))
+                            .foregroundColor(notesTint)
+                    }
+                    Text(scope == .recentlyDeleted ? "Corbeille vide" : "Aucune note ici")
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                    if scope != .recentlyDeleted {
+                        Text("Touchez le bouton crayon en bas à droite pour créer une note locale.")
+                            .font(.system(size: 14))
                             .foregroundColor(.secondary)
-                        if scope != .recentlyDeleted {
-                            Text("Touchez le bouton en bas à droite pour écrire une nouvelle note locale.")
-                                .font(.system(size: 13.5))
-                                .foregroundColor(.secondary.opacity(0.8))
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 42)
-                        }
-                        Spacer()
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 42)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(UIColor.systemGroupedBackground))
-                } else {
-                    List {
-                        if !pinnedNotes.isEmpty {
-                            notesSection(header: "Épinglées", icon: "pin.fill", items: pinnedNotes)
-                        }
-                        if !todayNotes.isEmpty {
-                            notesSection(header: "Aujourd'hui", icon: nil, items: todayNotes)
-                        }
-                        if !recentWeekNotes.isEmpty {
-                            notesSection(header: "7 derniers jours", icon: nil, items: recentWeekNotes)
-                        }
-                        if !olderNotes.isEmpty {
-                            notesSection(header: "Plus ancien", icon: nil, items: olderNotes)
-                        }
-                    }
-                    .listStyle(.insetGrouped)
-                    .padding(.bottom, 44)
+                    Spacer()
                 }
+            } else if isGalleryMode {
+                // Gallery Miniature Paper Cards View
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: galleryColumns, spacing: 18) {
+                        ForEach(filteredNotes) { note in
+                            NavigationLink {
+                                LocalNoteEditorView(noteID: note.id, notesTint: notesTint, onDismissEditor: {})
+                            } label: {
+                                galleryPaperCard(for: note)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                noteContextMenu(for: note)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .padding(.bottom, 100)
+                }
+            } else {
+                // Classic Refined Apple Notes Inset List View
+                List {
+                    let pinned = (scope == .recentlyDeleted || scope == .pinnedOnly) ? [] : filteredNotes.filter { $0.isPinned }
+                    let unpinned = (scope == .recentlyDeleted || scope == .pinnedOnly) ? filteredNotes : filteredNotes.filter { !$0.isPinned }
+
+                    if !pinned.isEmpty {
+                        Section {
+                            ForEach(pinned) { note in
+                                listNoteRow(for: note)
+                            }
+                        } header: {
+                            Label("Épinglées", systemImage: "pin.fill")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundColor(notesTint)
+                                .textCase(nil)
+                        }
+                    }
+
+                    if !unpinned.isEmpty {
+                        Section {
+                            ForEach(unpinned) { note in
+                                listNoteRow(for: note)
+                            }
+                        } header: {
+                            if !pinned.isEmpty {
+                                Text("Notes")
+                                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                                    .foregroundColor(.secondary)
+                                    .textCase(nil)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
             }
 
-            // Hidden NavigationLink for Newly Created Note
+            // Hidden link for newly created note
             NavigationLink(
                 isActive: Binding(
                     get: { selectedNoteIDForPush != nil },
@@ -375,7 +655,7 @@ private struct LocalNotesListScreen: View {
                 ),
                 destination: {
                     if let nid = selectedNoteIDForPush {
-                        LocalNoteEditorView(noteID: nid, onDismissEditor: {
+                        LocalNoteEditorView(noteID: nid, notesTint: notesTint, onDismissEditor: {
                             selectedNoteIDForPush = nil
                         })
                     } else {
@@ -386,23 +666,29 @@ private struct LocalNotesListScreen: View {
             )
             .hidden()
 
-            // Bottom Apple Notes Status & Compose Bar
+            // Floating Bottom Status & Compose Bar
             HStack {
                 if scope == .recentlyDeleted && !filteredNotes.isEmpty {
-                    Button("Tout supprimer", role: .destructive) {
+                    Button("Vider", role: .destructive) {
                         store.emptyTrash()
                     }
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
                 } else {
-                    Color.clear.frame(width: 28, height: 28)
+                    Color.clear.frame(width: 42, height: 42)
                 }
 
                 Spacer()
 
                 Text("\(filteredNotes.count) note\(filteredNotes.count > 1 ? "s" : "")")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundColor(.secondary)
-                    .onLongPressGesture(minimumDuration: 1.1) {
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .onLongPressGesture(minimumDuration: 1.0) {
                         onSecretHeaderHold()
                     }
 
@@ -416,25 +702,46 @@ private struct LocalNotesListScreen: View {
                         } else {
                             targetFolder = LocalNoteFolder.defaultNotesFolderID
                         }
-                        let newNote = store.createNote(in: targetFolder)
-                        selectedNoteIDForPush = newNote.id
+                        let created = store.createNote(in: targetFolder)
+                        selectedNoteIDForPush = created.id
                     } label: {
                         Image(systemName: "square.and.pencil")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundColor(appleNotesAccent)
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 1.0, green: 0.72, blue: 0.12),
+                                        Color(red: 0.94, green: 0.54, blue: 0.02)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: Circle()
+                            )
+                            .shadow(color: Color.orange.opacity(0.32), radius: 8, x: 0, y: 4)
                     }
                 } else {
-                    Color.clear.frame(width: 28, height: 28)
+                    Color.clear.frame(width: 42, height: 42)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial)
-            .overlay(alignment: .top) {
-                Divider().opacity(0.45)
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
         }
         .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        isGalleryMode.toggle()
+                    }
+                } label: {
+                    Image(systemName: isGalleryMode ? "list.bullet" : "square.grid.2x2")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+            }
+        }
         .searchable(text: $searchText, prompt: "Rechercher")
         .onChange(of: searchText) { newValue in
             if security.checkSecretUnlockFromNotesSearch(newValue) {
@@ -453,98 +760,206 @@ private struct LocalNotesListScreen: View {
         }
     }
 
-    @ViewBuilder
-    private func notesSection(header: String, icon: String?, items: [LocalNoteItem]) -> some View {
-        Section {
-            ForEach(items) { note in
-                NavigationLink {
-                    LocalNoteEditorView(noteID: note.id, onDismissEditor: {})
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+    private func galleryPaperCard(for note: LocalNoteItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Miniature Paper Sheet Preview
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(UIColor.secondarySystemGroupedBackground))
+
+                // Top warm Apple Notes accent bar
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 1.0, green: 0.72, blue: 0.14),
+                            Color(red: 0.95, green: 0.54, blue: 0.04)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 5)
+                    Spacer()
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
                         Text(note.displayTitle)
-                            .font(.system(size: 16.5, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if note.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(notesTint)
+                        }
+                    }
 
-                        HStack(spacing: 6) {
-                            Text(Self.shortDateLabel(for: note.updatedAt))
-                                .font(.system(size: 14))
-                                .foregroundColor(.secondary)
-                            Text(note.previewSubtitle)
-                                .font(.system(size: 14))
-                                .foregroundColor(.secondary.opacity(0.8))
-                                .lineLimit(1)
-                        }
+                    Text(note.content.isEmpty ? "Note vide" : note.content)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                        .lineLimit(5)
+                        .multilineTextAlignment(.leading)
 
-                        if scope == .allNotes,
-                           let folder = store.folders.first(where: { $0.id == note.folderID }) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "folder")
-                                    .font(.system(size: 11))
-                                Text(folder.name)
-                                    .font(.system(size: 12))
-                            }
-                            .foregroundColor(.secondary.opacity(0.75))
-                            .padding(.top, 1)
+                    Spacer(minLength: 0)
+
+                    if let summary = note.checklistSummary {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checklist")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("\(summary.checked)/\(summary.total)")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         }
-                    }
-                    .padding(.vertical, 3)
-                }
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if scope == .recentlyDeleted {
-                        Button {
-                            store.restoreNote(id: note.id)
-                        } label: {
-                            Label("Récupérer", systemImage: "folder.badge.plus")
-                        }
-                        .tint(.indigo)
-                    } else {
-                        Button {
-                            store.togglePin(id: note.id)
-                        } label: {
-                            Label(note.isPinned ? "Désépingler" : "Épingler", systemImage: note.isPinned ? "pin.slash.fill" : "pin.fill")
-                        }
-                        .tint(.orange)
+                        .foregroundColor(notesTint)
                     }
                 }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if scope == .recentlyDeleted {
-                        Button(role: .destructive) {
-                            store.permanentlyDeleteNote(id: note.id)
-                        } label: {
-                            Label("Supprimer", systemImage: "trash.fill")
-                        }
-                    } else {
-                        Button(role: .destructive) {
-                            store.softDeleteNote(id: note.id)
-                        } label: {
-                            Label("Supprimer", systemImage: "trash.fill")
-                        }
-                        if store.folders.count > 1 {
-                            Button {
-                                moveTargetNoteID = note.id
-                                showMoveFolderDialog = true
-                            } label: {
-                                Label("Déplacer", systemImage: "folder")
-                            }
-                            .tint(.blue)
-                        }
-                    }
-                }
+                .padding(12)
+                .padding(.top, 3)
             }
-        } header: {
-            HStack(spacing: 5) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(appleNotesAccent)
-                }
-                Text(header)
-                    .font(.system(size: 18, weight: .bold))
+            .frame(height: 146)
+            .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3)
+
+            // Caption below miniature card
+            VStack(alignment: .leading, spacing: 1) {
+                Text(note.displayTitle)
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.primary)
-                    .textCase(nil)
+                    .lineLimit(1)
+                Text(Self.shortDateLabel(for: note.updatedAt))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
             }
-            .padding(.bottom, 2)
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func listNoteRow(for note: LocalNoteItem) -> some View {
+        NavigationLink {
+            LocalNoteEditorView(noteID: note.id, notesTint: notesTint, onDismissEditor: {})
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(note.displayTitle)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    Spacer()
+                    if let summary = note.checklistSummary {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11))
+                            Text("\(summary.checked)/\(summary.total)")
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundColor(notesTint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(notesTint.opacity(0.13), in: Capsule())
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Text(Self.shortDateLabel(for: note.updatedAt))
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Text(note.previewSubtitle)
+                        .font(.system(size: 13.5))
+                        .foregroundColor(.secondary.opacity(0.78))
+                        .lineLimit(1)
+                }
+
+                if scope == .allNotes,
+                   let folder = store.folders.first(where: { $0.id == note.folderID }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: folder.systemImage)
+                            .font(.system(size: 10.5))
+                        Text(folder.name)
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(.secondary.opacity(0.75))
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if scope == .recentlyDeleted {
+                Button {
+                    store.restoreNote(id: note.id)
+                } label: {
+                    Label("Récupérer", systemImage: "arrow.uturn.backward")
+                }
+                .tint(.indigo)
+            } else {
+                Button {
+                    store.togglePin(id: note.id)
+                } label: {
+                    Label(note.isPinned ? "Désépingler" : "Épingler", systemImage: note.isPinned ? "pin.slash.fill" : "pin.fill")
+                }
+                .tint(.orange)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if scope == .recentlyDeleted {
+                Button(role: .destructive) {
+                    store.permanentlyDeleteNote(id: note.id)
+                } label: {
+                    Label("Supprimer", systemImage: "trash.fill")
+                }
+            } else {
+                Button(role: .destructive) {
+                    store.softDeleteNote(id: note.id)
+                } label: {
+                    Label("Supprimer", systemImage: "trash.fill")
+                }
+                if store.folders.count > 1 {
+                    Button {
+                        moveTargetNoteID = note.id
+                        showMoveFolderDialog = true
+                    } label: {
+                        Label("Déplacer", systemImage: "folder")
+                    }
+                    .tint(.blue)
+                }
+            }
+        }
+        .contextMenu {
+            noteContextMenu(for: note)
+        }
+    }
+
+    @ViewBuilder
+    private func noteContextMenu(for note: LocalNoteItem) -> some View {
+        if scope == .recentlyDeleted {
+            Button {
+                store.restoreNote(id: note.id)
+            } label: {
+                Label("Récupérer la note", systemImage: "arrow.uturn.backward")
+            }
+            Button(role: .destructive) {
+                store.permanentlyDeleteNote(id: note.id)
+            } label: {
+                Label("Supprimer définitivement", systemImage: "trash")
+            }
+        } else {
+            Button {
+                store.togglePin(id: note.id)
+            } label: {
+                Label(note.isPinned ? "Désépingler" : "Épingler en haut", systemImage: note.isPinned ? "pin.slash" : "pin")
+            }
+            if store.folders.count > 1 {
+                Button {
+                    moveTargetNoteID = note.id
+                    showMoveFolderDialog = true
+                } label: {
+                    Label("Déplacer vers un dossier…", systemImage: "folder")
+                }
+            }
+            Button(role: .destructive) {
+                store.softDeleteNote(id: note.id)
+            } label: {
+                Label("Supprimer", systemImage: "trash")
+            }
         }
     }
 
@@ -564,136 +979,199 @@ private struct LocalNotesListScreen: View {
     }
 }
 
-// MARK: - Rich Local Apple Note Editor
+// MARK: - Studio-Grade Local Apple Note Editor with Paper Textures
 
 struct LocalNoteEditorView: View {
     @ObservedObject var store = LocalNotesStore.shared
     @ObservedObject var security = NotesSecurityManager.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     let noteID: UUID
+    let notesTint: Color
     var onDismissEditor: () -> Void
 
-    @State private var draftText: String = ""
+    @State private var draftTitle: String = ""
+    @State private var draftBody: String = ""
+    @State private var paperStyle: LocalNotePaperStyle = .plain
     @State private var didLoad = false
-    @FocusState private var isFocused: Bool
+
+    @FocusState private var focusedField: EditorField?
+
+    private enum EditorField {
+        case title
+        case body
+    }
 
     private var currentNote: LocalNoteItem? {
         store.notes.first(where: { $0.id == noteID })
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let note = currentNote {
-                Text(Self.fullTimestamp(for: note.updatedAt))
-                    .font(.system(size: 12.5, weight: .regular))
+        ZStack(alignment: .bottom) {
+            // Subtle Paper Texture Background (Plain / Ruled / Grid)
+            NotePaperCanvasBackground(style: paperStyle)
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Timestamp & Word Count Pill
+                if let note = currentNote {
+                    HStack(spacing: 6) {
+                        Text(Self.fullTimestamp(for: note.updatedAt))
+                        Text("•")
+                        Text("\(wordCount) mot\(wordCount > 1 ? "s" : "")")
+                    }
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundColor(.secondary)
                     .padding(.top, 6)
-                    .padding(.bottom, 4)
-            }
+                    .padding(.bottom, 8)
+                }
 
-            // Quick interactive checklist strip if note contains checkboxes
-            if draftText.contains("☐ ") || draftText.contains("☑ ") {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Button {
-                            toggleNextUncheckedItem()
-                        } label: {
-                            Label("Cocher élément suivant", systemImage: "checkmark.circle.fill")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(appleNotesAccent.opacity(0.14), in: Capsule())
-                                .foregroundColor(appleNotesAccent)
+                // Large Bold Apple Notes Title Field
+                TextField("Titre de la note", text: $draftTitle)
+                    .focused($focusedField, equals: .title)
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .submitLabel(.next)
+                    .onSubmit {
+                        focusedField = .body
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+                    .onChange(of: draftTitle) { newValue in
+                        if let stripped = security.checkAndStripSecretTokenInNote(newValue) {
+                            draftTitle = stripped
+                            store.updateNote(id: noteID, title: stripped, content: draftBody, paperStyle: paperStyle)
+                            return
                         }
+                        store.updateNote(id: noteID, title: newValue, content: draftBody, paperStyle: paperStyle)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 4)
+
+                // Interactive Checklist Action Strip when checkboxes are present
+                if draftBody.contains("☐ ") || draftBody.contains("☑ ") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Button {
+                                toggleNextCheckbox()
+                            } label: {
+                                Label("Cocher / Décocher tâche", systemImage: "checkmark.circle.fill")
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(notesTint.opacity(0.15), in: Capsule())
+                                    .foregroundColor(notesTint)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                    }
                 }
+
+                // Transparent Rich Body TextEditor over Paper Canvas
+                TextEditor(text: $draftBody)
+                    .focused($focusedField, equals: .body)
+                    .font(.system(size: 17, weight: .regular))
+                    .scrollContentBackground(.hidden)
+                    .background(Color.clear)
+                    .padding(.horizontal, 15)
+                    .padding(.bottom, 68)
+                    .onChange(of: draftBody) { newValue in
+                        if let stripped = security.checkAndStripSecretTokenInNote(newValue) {
+                            draftBody = stripped
+                            store.updateNote(id: noteID, title: draftTitle, content: stripped, paperStyle: paperStyle)
+                            return
+                        }
+                        store.updateNote(id: noteID, title: draftTitle, content: newValue, paperStyle: paperStyle)
+                    }
             }
 
-            TextEditor(text: $draftText)
-                .focused($isFocused)
-                .font(.system(size: 17, weight: .regular))
-                .padding(.horizontal, 14)
-                .onChange(of: draftText) { newValue in
-                    // Check stealth unlock `<passcode>=`
-                    if let stripped = security.checkAndStripSecretTokenInNote(newValue) {
-                        draftText = stripped
-                        store.updateNoteContent(id: noteID, newContent: stripped)
-                        return
-                    }
-                    store.updateNoteContent(id: noteID, newContent: newValue)
-                }
-
-            // Apple Notes Formatting Bar
-            HStack(spacing: 24) {
+            // Floating Translucent Apple Notes Formatting Capsule
+            HStack(spacing: 20) {
                 Button {
-                    appendFormattingPrefix("☐ ")
+                    appendLine("☐ ")
                 } label: {
                     Image(systemName: "checklist")
-                        .font(.system(size: 19))
+                        .font(.system(size: 18, weight: .semibold))
                 }
 
                 Button {
-                    appendFormattingPrefix("• ")
+                    appendLine("• ")
                 } label: {
                     Image(systemName: "list.bullet")
-                        .font(.system(size: 19))
+                        .font(.system(size: 18, weight: .semibold))
                 }
 
                 Button {
-                    let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .short)
-                    if draftText.isEmpty || draftText.hasSuffix("\n") {
-                        draftText += stamp + " "
-                    } else {
-                        draftText += "\n" + stamp + " "
-                    }
+                    appendLine("──────────────\n")
                 } label: {
-                    Image(systemName: "clock")
-                        .font(.system(size: 18))
+                    Image(systemName: "minus")
+                        .font(.system(size: 18, weight: .semibold))
                 }
 
-                Spacer()
-
-                Text("\(wordCount) mot\(wordCount > 1 ? "s" : "")")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                Menu {
+                    ForEach(LocalNotePaperStyle.allCases) { style in
+                        Button {
+                            paperStyle = style
+                            store.updateNote(id: noteID, title: draftTitle, content: draftBody, paperStyle: style)
+                        } label: {
+                            Label(style.title, systemImage: paperStyle == style ? "checkmark" : style.iconName)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "squareshape.split.3x3")
+                        .font(.system(size: 17.5, weight: .semibold))
+                }
 
                 Spacer()
 
                 Button {
                     let created = store.createNote(in: currentNote?.folderID)
-                    draftText = created.content
+                    draftTitle = created.title
+                    draftBody = created.content
+                    paperStyle = created.paperStyle
+                    focusedField = .title
                 } label: {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 19))
+                        .font(.system(size: 18.5, weight: .bold))
                 }
             }
-            .foregroundColor(appleNotesAccent)
+            .foregroundColor(notesTint)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7)
+            )
+            .shadow(color: Color.black.opacity(0.10), radius: 12, x: 0, y: 4)
             .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
-            .overlay(alignment: .top) {
-                Divider().opacity(0.45)
-            }
+            .padding(.bottom, 10)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 14) {
                     if let note = currentNote {
+                        Button {
+                            store.togglePin(id: note.id)
+                        } label: {
+                            Image(systemName: note.isPinned ? "pin.fill" : "pin")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+
                         Menu {
-                            Button {
-                                store.togglePin(id: note.id)
-                            } label: {
-                                Label(note.isPinned ? "Désépingler" : "Épingler la note", systemImage: note.isPinned ? "pin.slash" : "pin")
+                            Picker("Papier", selection: $paperStyle) {
+                                ForEach(LocalNotePaperStyle.allCases) { s in
+                                    Label(s.title, systemImage: s.iconName).tag(s)
+                                }
+                            }
+                            .onChange(of: paperStyle) { newStyle in
+                                store.updateNote(id: noteID, title: draftTitle, content: draftBody, paperStyle: newStyle)
                             }
 
                             Button {
-                                UIPasteboard.general.string = draftText
+                                UIPasteboard.general.string = "\(draftTitle)\n\(draftBody)"
                             } label: {
-                                Label("Copier le texte", systemImage: "doc.on.doc")
+                                Label("Copier la note", systemImage: "doc.on.doc")
                             }
 
                             Button(role: .destructive) {
@@ -701,7 +1179,7 @@ struct LocalNoteEditorView: View {
                                 onDismissEditor()
                                 dismiss()
                             } label: {
-                                Label("Supprimer la note", systemImage: "trash")
+                                Label("Supprimer", systemImage: "trash")
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -709,11 +1187,11 @@ struct LocalNoteEditorView: View {
                         }
                     }
 
-                    if isFocused {
+                    if focusedField != nil {
                         Button("OK") {
-                            isFocused = false
+                            focusedField = nil
                         }
-                        .font(.system(size: 16.5, weight: .semibold))
+                        .font(.system(size: 16.5, weight: .bold))
                     }
                 }
             }
@@ -721,10 +1199,12 @@ struct LocalNoteEditorView: View {
         .onAppear {
             if !didLoad {
                 didLoad = true
-                draftText = currentNote?.content ?? ""
-                if draftText.isEmpty {
+                draftTitle = currentNote?.title ?? ""
+                draftBody = currentNote?.content ?? ""
+                paperStyle = currentNote?.paperStyle ?? .plain
+                if draftTitle.isEmpty && draftBody.isEmpty {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        isFocused = true
+                        focusedField = .title
                     }
                 }
             }
@@ -735,24 +1215,25 @@ struct LocalNoteEditorView: View {
     }
 
     private var wordCount: Int {
-        draftText.split { $0.isWhitespace || $0.isNewline }.count
+        "\(draftTitle) \(draftBody)".split { $0.isWhitespace || $0.isNewline }.count
     }
 
-    private func appendFormattingPrefix(_ prefix: String) {
-        if draftText.isEmpty || draftText.hasSuffix("\n") {
-            draftText += prefix
+    private func appendLine(_ prefix: String) {
+        if draftBody.isEmpty || draftBody.hasSuffix("\n") {
+            draftBody += prefix
         } else {
-            draftText += "\n" + prefix
+            draftBody += "\n" + prefix
         }
+        focusedField = .body
     }
 
-    private func toggleNextUncheckedItem() {
-        if let range = draftText.range(of: "☐ ") {
-            draftText.replaceSubrange(range, with: "☑ ")
-            let impact = UIImpactFeedbackGenerator(style: .light)
-            impact.impactOccurred()
-        } else if let range = draftText.range(of: "☑ ") {
-            draftText.replaceSubrange(range, with: "☐ ")
+    private func toggleNextCheckbox() {
+        if let range = draftBody.range(of: "☐ ") {
+            draftBody.replaceSubrange(range, with: "☑ ")
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } else if let range = draftBody.range(of: "☑ ") {
+            draftBody.replaceSubrange(range, with: "☐ ")
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         }
     }
 
@@ -761,5 +1242,49 @@ struct LocalNoteEditorView: View {
         fmt.locale = Locale(identifier: "fr_FR")
         fmt.dateFormat = "d MMMM yyyy 'à' HH:mm"
         return fmt.string(from: date)
+    }
+}
+
+// MARK: - Subtle Apple Notes Paper Canvas (Plain / Ruled / Grid)
+
+private struct NotePaperCanvasBackground: View {
+    let style: LocalNotePaperStyle
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            (colorScheme == .dark
+                ? Color(red: 0.09, green: 0.09, blue: 0.10)
+                : Color(red: 0.995, green: 0.992, blue: 0.982))
+
+            if style != .plain {
+                Canvas { context, size in
+                    let lineColor = colorScheme == .dark
+                        ? Color.white.opacity(0.055)
+                        : Color.black.opacity(0.055)
+                    let spacing: CGFloat = 28
+
+                    var y: CGFloat = 96
+                    while y < size.height {
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(path, with: .color(lineColor), lineWidth: 0.6)
+                        y += spacing
+                    }
+
+                    if style == .grid {
+                        var x: CGFloat = 24
+                        while x < size.width {
+                            var vPath = Path()
+                            vPath.move(to: CGPoint(x: x, y: 96))
+                            vPath.addLine(to: CGPoint(x: x, y: size.height))
+                            context.stroke(vPath, with: .color(lineColor), lineWidth: 0.6)
+                            x += spacing
+                        }
+                    }
+                }
+            }
+        }
     }
 }

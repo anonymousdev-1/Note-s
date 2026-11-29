@@ -2,7 +2,7 @@
 //  LCTabView.swift
 //  Note's
 //
-//  Root Gatekeeper (Passcode Lock + Local Apple Notes Decoy) & Modern iOS 26 Shell with Liquid Glass Dock
+//  Root Gatekeeper (Optional Passcode + Local Apple Notes Decoy) & Native iOS 26 Apple Liquid Glass Tab Bar
 //
 
 import Foundation
@@ -66,6 +66,7 @@ struct LCTabView: View {
                 .zIndex(999)
             }
         }
+        .preferredColorScheme(security.appearanceMode.swiftUIColorScheme)
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("Erreur", isPresented: $errorShow) {
@@ -109,9 +110,13 @@ struct LCTabView: View {
             }
         }
         .task {
+            security.applyAppearanceToAllWindows()
             closeDuplicatedWindow()
             checkTeamId()
             checkPrivateContainerBookmark()
+        }
+        .onChange(of: security.appearanceMode) { _ in
+            security.applyAppearanceToAllWindows()
         }
         .onChange(of: security.gateState) { newState in
             if newState == .unlocked && !didRunDiagnosticsAfterUnlock {
@@ -138,44 +143,20 @@ struct LCTabView: View {
         }
     }
 
-    // MARK: - Modern Unlocked Shell + 4-Icon Liquid Glass Dock
+    // MARK: - Native Base Apple iOS 26 Liquid Glass Tab Bar Shell (calcul'ette Parity)
 
     private var unlockedModernShell: some View {
-        ZStack(alignment: .bottom) {
-            NotesAmbientWallpaper(theme: security.wallpaperTheme)
-
-            ZStack {
-                // Keep SpringBoardAppsView alive so 1-tap installs from Sources always run immediately
-                SpringBoardAppsView()
-                    .opacity(sharedModel.selectedTab == .apps ? 1 : 0)
-                    .allowsHitTesting(sharedModel.selectedTab == .apps)
-
-                if DataManager.shared.model.multiLCStatus != 2 && sharedModel.selectedTab == .sources {
-                    ModernSourcesView()
-                        .transition(.opacity)
-                }
-
-                if DataManager.shared.model.multiLCStatus != 2 && sharedModel.selectedTab == .tweaks {
-                    ModernTweaksView()
-                        .transition(.opacity)
-                }
-
-                if sharedModel.selectedTab == .settings {
-                    ModernSettingsView()
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Floating 4-Icon Dock with Interactive Apple Liquid Glass Cursor
-            LiquidGlassDock(
-                selectedTab: $sharedModel.selectedTab,
-                isSecondaryLC: DataManager.shared.model.multiLCStatus == 2
-            )
-            .padding(.bottom, 8)
-            .ignoresSafeArea(.keyboard, edges: .bottom)
-        }
+        NativeAppleLiquidGlassTabShell(
+            selectedTab: $sharedModel.selectedTab,
+            isSecondaryLC: DataManager.shared.model.multiLCStatus == 2,
+            sharedModel: sharedModel,
+            sortManager: LCAppSortManager.shared,
+            downloadHelper: downloadHelper,
+            sceneDelegate: sceneDelegate
+        )
+        .ignoresSafeArea()
         .onAppear {
+            security.applyAppearanceToAllWindows()
             if !didRunDiagnosticsAfterUnlock {
                 didRunDiagnosticsAfterUnlock = true
                 checkLastLaunchError()

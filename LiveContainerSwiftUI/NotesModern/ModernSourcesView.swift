@@ -57,8 +57,7 @@ struct ModernSourcesView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color(UIColor.systemGroupedBackground)
-                    .ignoresSafeArea()
+                NotesAmbientWallpaper()
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
@@ -82,7 +81,7 @@ struct ModernSourcesView: View {
                             repositoriesListContent
                         }
                     }
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 32)
                 }
             }
             .navigationTitle("Sources")
@@ -740,10 +739,11 @@ struct SourceAsyncSquircleIcon: View {
                 img.resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
+                    .scaleEffect(1.12)
             default:
                 ZStack {
                     LinearGradient(
-                        colors: [Color.orange.opacity(0.25), Color.orange.opacity(0.10)],
+                        colors: [Color.orange.opacity(0.28), Color.orange.opacity(0.12)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -755,6 +755,6 @@ struct SourceAsyncSquircleIcon: View {
         }
         .frame(width: size, height: size)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+        .shadow(color: Color.black.opacity(0.12), radius: 5, x: 0, y: 3)
     }
 }

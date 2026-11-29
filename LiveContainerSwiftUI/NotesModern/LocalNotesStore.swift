@@ -8,6 +8,30 @@
 import Foundation
 import SwiftUI
 
+enum LocalNotePaperStyle: String, Codable, CaseIterable, Identifiable {
+    case plain = "plain"
+    case ruled = "ruled"
+    case grid = "grid"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .plain: return "Papier uni"
+        case .ruled: return "Lignes fines"
+        case .grid: return "Quadrillé"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .plain: return "doc"
+        case .ruled: return "line.3.horizontal"
+        case .grid: return "squareshape.split.3x3"
+        }
+    }
+}
+
 struct LocalNoteFolder: Identifiable, Codable, Hashable {
     var id: UUID
     var name: String
@@ -20,19 +44,72 @@ struct LocalNoteFolder: Identifiable, Codable, Hashable {
 struct LocalNoteItem: Identifiable, Codable, Hashable {
     var id: UUID
     var folderID: UUID
+    var title: String
     var content: String
     var isPinned: Bool
     var isDeleted: Bool
+    var paperStyle: LocalNotePaperStyle
     var createdAt: Date
     var updatedAt: Date
 
+    enum CodingKeys: String, CodingKey {
+        case id, folderID, title, content, isPinned, isDeleted, paperStyle, createdAt, updatedAt
+    }
+
+    init(
+        id: UUID = UUID(),
+        folderID: UUID,
+        title: String = "",
+        content: String = "",
+        isPinned: Bool = false,
+        isDeleted: Bool = false,
+        paperStyle: LocalNotePaperStyle = .plain,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.folderID = folderID
+        self.title = title
+        self.content = content
+        self.isPinned = isPinned
+        self.isDeleted = isDeleted
+        self.paperStyle = paperStyle
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    // Backward-compatible decoder so v1.0.0 local notes migrate seamlessly
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.folderID = try c.decode(UUID.self, forKey: .folderID)
+        let rawContent = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        if let explicitTitle = try c.decodeIfPresent(String.self, forKey: .title) {
+            self.title = explicitTitle
+            self.content = rawContent
+        } else {
+            // Migrate v1 single-string content: split first line into title
+            let parts = rawContent.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            self.title = parts.first.map(String.init) ?? ""
+            self.content = parts.count > 1 ? String(parts[1]) : ""
+        }
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.isDeleted = try c.decodeIfPresent(Bool.self, forKey: .isDeleted) ?? false
+        self.paperStyle = try c.decodeIfPresent(LocalNotePaperStyle.self, forKey: .paperStyle) ?? .plain
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
     var displayTitle: String {
-        let lines = content
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            return trimmedTitle
+        }
+        let firstLine = content
             .split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard let first = lines.first else { return "Nouvelle note" }
-        let cleaned = first
+            .first(where: { !$0.isEmpty }) ?? ""
+        let cleaned = firstLine
             .replacingOccurrences(of: "☐ ", with: "")
             .replacingOccurrences(of: "☑ ", with: "")
             .replacingOccurrences(of: "• ", with: "")
@@ -44,8 +121,25 @@ struct LocalNoteItem: Identifiable, Codable, Hashable {
             .split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        guard lines.count > 1 else { return "Aucun texte supplémentaire" }
-        return lines[1]
+        if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return lines.first ?? "Aucun texte supplémentaire"
+        }
+        return lines.count > 1 ? lines[1] : "Aucun texte supplémentaire"
+    }
+
+    var hasChecklists: Bool {
+        content.contains("☐ ") || content.contains("☑ ")
+    }
+
+    var checklistSummary: (checked: Int, total: Int)? {
+        let unchecked = content.components(separatedBy: "☐ ").count - 1
+        let checked = content.components(separatedBy: "☑ ").count - 1
+        let total = unchecked + checked
+        return total > 0 ? (checked, total) : nil
+    }
+
+    var combinedSearchableText: String {
+        "\(title)\n\(content)"
     }
 }
 
@@ -74,7 +168,6 @@ final class LocalNotesStore: ObservableObject {
         let folder = appSupport.appendingPathComponent("LocalNotesOnDevice", isDirectory: true)
         if !FileManager.default.fileExists(atPath: folder.path) {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            // Explicitly exclude from any iCloud/iTunes backup — strictly local on iPhone
             var resourceValues = URLResourceValues()
             resourceValues.isExcludedFromBackup = true
             var mutableFolder = folder
@@ -93,34 +186,41 @@ final class LocalNotesStore: ObservableObject {
             return
         }
 
-        // First launch: create local-only default folder + natural starter notes
         let defaultFolder = LocalNoteFolder(
             id: LocalNoteFolder.defaultNotesFolderID,
             name: "Notes",
             systemImage: "folder",
             createdAt: Date()
         )
+        let personalFolder = LocalNoteFolder(
+            id: UUID(),
+            name: "Idées & Projets",
+            systemImage: "lightbulb",
+            createdAt: Date()
+        )
         let now = Date()
         let starter1 = LocalNoteItem(
-            id: UUID(),
             folderID: LocalNoteFolder.defaultNotesFolderID,
-            content: "Liste de courses\n☐ Pain frais\n☐ Café en grains\n☐ Fruits de saison\n☑ Eau pétillante",
+            title: "Liste de courses",
+            content: "☐ Pain au levain\n☐ Café en grains torréfié\n☐ Avocats & citrons\n☑ Eau pétillante\n☑ Huile d'olive bio",
             isPinned: true,
             isDeleted: false,
-            createdAt: now.addingTimeInterval(-7200),
-            updatedAt: now.addingTimeInterval(-3600)
+            paperStyle: .plain,
+            createdAt: now.addingTimeInterval(-5400),
+            updatedAt: now.addingTimeInterval(-1800)
         )
         let starter2 = LocalNoteItem(
-            id: UUID(),
-            folderID: LocalNoteFolder.defaultNotesFolderID,
-            content: "Idées & mémos\n• Penser à réserver le restaurant pour samedi soir\n• Vérifier les horaires du train\n• Lecture recommandée ce mois-ci",
+            folderID: personalFolder.id,
+            title: "À organiser cette semaine",
+            content: "• Réserver une table pour samedi soir\n• Vérifier les horaires du train\n• Sauvegarder les documents importants",
             isPinned: false,
             isDeleted: false,
+            paperStyle: .ruled,
             createdAt: now.addingTimeInterval(-86400 * 2),
-            updatedAt: now.addingTimeInterval(-86400 * 2)
+            updatedAt: now.addingTimeInterval(-86400)
         )
 
-        self.folders = [defaultFolder]
+        self.folders = [defaultFolder, personalFolder]
         self.notes = [starter1, starter2]
         saveToLocalDisk()
     }
@@ -151,10 +251,22 @@ final class LocalNotesStore: ObservableObject {
         }
     }
 
-    // MARK: - Queries
+    // MARK: - Counts & Smart Metrics
 
     var activeNotesCount: Int {
         notes.filter { !$0.isDeleted }.count
+    }
+
+    var pinnedNotesCount: Int {
+        notes.filter { !$0.isDeleted && $0.isPinned }.count
+    }
+
+    var checklistNotesCount: Int {
+        notes.filter { !$0.isDeleted && $0.hasChecklists }.count
+    }
+
+    var todayNotesCount: Int {
+        notes.filter { !$0.isDeleted && Calendar.current.isDateInToday($0.updatedAt) }.count
     }
 
     var deletedNotesCount: Int {
@@ -165,17 +277,18 @@ final class LocalNotesStore: ObservableObject {
         notes.filter { !$0.isDeleted && $0.folderID == folderID }.count
     }
 
-    // MARK: - CRUD Operations
+    // MARK: - CRUD
 
     @discardableResult
-    func createNote(in folderID: UUID? = nil, initialText: String = "") -> LocalNoteItem {
+    func createNote(in folderID: UUID? = nil, title: String = "", initialText: String = "") -> LocalNoteItem {
         let targetFolder = folderID ?? LocalNoteFolder.defaultNotesFolderID
         let item = LocalNoteItem(
-            id: UUID(),
             folderID: targetFolder,
+            title: title,
             content: initialText,
             isPinned: false,
             isDeleted: false,
+            paperStyle: .plain,
             createdAt: Date(),
             updatedAt: Date()
         )
@@ -184,10 +297,22 @@ final class LocalNotesStore: ObservableObject {
         return item
     }
 
-    func updateNoteContent(id: UUID, newContent: String) {
+    func updateNote(id: UUID, title: String, content: String, paperStyle: LocalNotePaperStyle? = nil) {
         guard let idx = notes.firstIndex(where: { $0.id == id }) else { return }
-        if notes[idx].content != newContent {
-            notes[idx].content = newContent
+        var changed = false
+        if notes[idx].title != title {
+            notes[idx].title = title
+            changed = true
+        }
+        if notes[idx].content != content {
+            notes[idx].content = content
+            changed = true
+        }
+        if let paperStyle, notes[idx].paperStyle != paperStyle {
+            notes[idx].paperStyle = paperStyle
+            changed = true
+        }
+        if changed {
             notes[idx].updatedAt = Date()
             saveToLocalDisk()
         }
@@ -232,13 +357,13 @@ final class LocalNotesStore: ObservableObject {
         saveToLocalDisk()
     }
 
-    func addFolder(name: String) {
+    func addFolder(name: String, icon: String = "folder") {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let folder = LocalNoteFolder(
             id: UUID(),
             name: trimmed,
-            systemImage: "folder",
+            systemImage: icon,
             createdAt: Date()
         )
         folders.append(folder)
@@ -256,7 +381,9 @@ final class LocalNotesStore: ObservableObject {
 
     func removeIfEmpty(id: UUID) {
         guard let idx = notes.firstIndex(where: { $0.id == id }) else { return }
-        if notes[idx].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let emptyTitle = notes[idx].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let emptyBody = notes[idx].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if emptyTitle && emptyBody {
             notes.remove(at: idx)
             saveToLocalDisk()
         }

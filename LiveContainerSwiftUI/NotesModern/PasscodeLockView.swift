@@ -2,7 +2,7 @@
 //  PasscodeLockView.swift
 //  Note's
 //
-//  iOS 26 Circular Glass Passcode Keypad (100% Round Buttons from Frame 0)
+//  iOS 26 Circular Glass Passcode Keypad (100% Round Buttons from Frame 0 + Optional No-Passcode Mode)
 //
 
 import SwiftUI
@@ -13,6 +13,8 @@ enum PasscodeViewMode {
     case standardLock
     case unlockFromDecoy(onUnlocked: () -> Void)
     case changePasscode(onFinished: () -> Void)
+    case enableNewPasscode(onFinished: () -> Void)
+    case disablePasscodeConfirm(onDisabled: () -> Void)
 }
 
 struct PasscodeLockView: View {
@@ -43,13 +45,12 @@ struct PasscodeLockView: View {
 
     var body: some View {
         ZStack {
-            // Subtle iOS 26 Frosted Ambient Lock Backdrop
             LinearGradient(
                 colors: colorScheme == .dark
                     ? [
-                        Color(red: 0.07, green: 0.08, blue: 0.11),
-                        Color(red: 0.11, green: 0.10, blue: 0.15),
-                        Color(red: 0.05, green: 0.06, blue: 0.09)
+                        Color(red: 0.06, green: 0.07, blue: 0.11),
+                        Color(red: 0.10, green: 0.10, blue: 0.15),
+                        Color(red: 0.04, green: 0.05, blue: 0.08)
                     ]
                     : [
                         Color(red: 0.97, green: 0.96, blue: 0.94),
@@ -61,54 +62,52 @@ struct PasscodeLockView: View {
             )
             .ignoresSafeArea()
 
-            // Soft warm ambient Notes glow at top
             Circle()
-                .fill(Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.12))
+                .fill(Color.orange.opacity(colorScheme == .dark ? 0.15 : 0.13))
                 .frame(width: 280, height: 280)
-                .blur(radius: 70)
+                .blur(radius: 75)
                 .offset(y: -240)
 
             VStack(spacing: 0) {
-                Spacer(minLength: 24)
+                Spacer(minLength: 18)
 
-                // Minimalist Lock / Note's Header
-                VStack(spacing: 12) {
+                // Header
+                VStack(spacing: 10) {
                     ZStack {
                         Circle()
                             .fill(.ultraThinMaterial)
-                            .frame(width: 54, height: 54)
+                            .frame(width: 52, height: 52)
                             .overlay(
                                 Circle()
-                                    .stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
+                                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
                             )
                         Image(systemName: headerIconName)
-                            .font(.system(size: 22, weight: .semibold))
+                            .font(.system(size: 21, weight: .semibold))
                             .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
                     }
 
                     Text(headerTitle)
-                        .font(.system(size: 21, weight: .semibold, design: .rounded))
+                        .font(.system(size: 21, weight: .bold, design: .rounded))
                         .foregroundColor(.primary)
 
                     Text(effectiveSubtitle)
-                        .font(.system(size: 13.5, weight: .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 36)
+                        .padding(.horizontal, 34)
                 }
 
-                // Length Picker during Onboarding / Change Passcode
+                // Length Picker during Setup / Change
                 if isChoosingNewLength {
                     HStack(spacing: 8) {
                         ForEach([4, 6, 8], id: \.self) { len in
                             Button {
-                                let impact = UISelectionFeedbackGenerator()
-                                impact.selectionChanged()
+                                UISelectionFeedbackGenerator().selectionChanged()
                                 selectedOnboardingLength = len
                                 digits = ""
                             } label: {
                                 Text("\(len) chiffres")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
                                     .background(
@@ -121,10 +120,10 @@ struct PasscodeLockView: View {
                             }
                         }
                     }
-                    .padding(.top, 16)
+                    .padding(.top, 14)
                 }
 
-                // Passcode Dots Row
+                // Passcode Dots
                 HStack(spacing: 16) {
                     ForEach(0..<targetCodeLength, id: \.self) { index in
                         let filled = index < digits.count
@@ -140,22 +139,22 @@ struct PasscodeLockView: View {
                     }
                 }
                 .offset(x: shakeOffset)
-                .padding(.vertical, 26)
+                .padding(.vertical, 22)
 
-                if case .onboardingSetup = mode, security.canUseBiometrics() {
+                if isSettingNewCodeWithBiometricsOption, security.canUseBiometrics() {
                     Toggle(isOn: $enableBiometricsToggle) {
                         Label("Activer \(security.biometricTypeString)", systemImage: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                     }
                     .tint(Color(red: 0.98, green: 0.56, blue: 0.06))
                     .padding(.horizontal, 48)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 10)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
                 // 100% Circular Keypad Grid (Exact 76x76 Circle on Frame 0)
-                VStack(spacing: 15) {
+                VStack(spacing: 14) {
                     ForEach(0..<keypadRows.count, id: \.self) { rIdx in
                         HStack(spacing: 24) {
                             ForEach(keypadRows[rIdx], id: \.digit) { item in
@@ -169,7 +168,6 @@ struct PasscodeLockView: View {
                         }
                     }
 
-                    // Bottom Row: Biometric / Empty | 0 | Delete
                     HStack(spacing: 24) {
                         if shouldShowBiometricButton {
                             RoundKeypadActionButton(
@@ -177,14 +175,17 @@ struct PasscodeLockView: View {
                             ) {
                                 Task {
                                     let ok = await security.authenticateWithBiometrics()
-                                    if ok, case .unlockFromDecoy(let cb) = mode {
-                                        cb()
+                                    if ok {
+                                        if case .unlockFromDecoy(let cb) = mode { cb() }
+                                        if case .disablePasscodeConfirm(let cb) = mode {
+                                            security.disablePasscodeProtection()
+                                            cb()
+                                        }
                                     }
                                 }
                             }
                         } else {
-                            Color.clear
-                                .frame(width: 76, height: 76)
+                            Color.clear.frame(width: 76, height: 76)
                         }
 
                         RoundKeypadDigitButton(digit: "0", letters: "") {
@@ -196,14 +197,32 @@ struct PasscodeLockView: View {
                                 handleDeleteTap()
                             }
                         } else {
-                            Color.clear
-                                .frame(width: 76, height: 76)
+                            Color.clear.frame(width: 76, height: 76)
                         }
                     }
                 }
-                .padding(.bottom, 36)
+                .padding(.bottom, 16)
 
-                Spacer(minLength: 16)
+                // Option to skip passcode completely during Onboarding!
+                if case .onboardingSetup = mode {
+                    Button {
+                        security.skipPasscodeAndContinue()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "lock.open.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text("Continuer sans code secret")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .padding(.bottom, 16)
+                }
+
+                Spacer(minLength: 10)
             }
         }
         .onAppear {
@@ -213,9 +232,18 @@ struct PasscodeLockView: View {
 
     // MARK: - Computed Helpers
 
+    private var isSettingNewCodeWithBiometricsOption: Bool {
+        switch mode {
+        case .onboardingSetup, .enableNewPasscode:
+            return true
+        default:
+            return false
+        }
+    }
+
     private var isChoosingNewLength: Bool {
         switch mode {
-        case .onboardingSetup:
+        case .onboardingSetup, .enableNewPasscode:
             return setupStep == .chooseLengthAndCode
         case .changePasscode:
             return setupStep == .chooseLengthAndCode
@@ -226,18 +254,18 @@ struct PasscodeLockView: View {
 
     private var targetCodeLength: Int {
         switch mode {
-        case .onboardingSetup:
+        case .onboardingSetup, .enableNewPasscode:
             return selectedOnboardingLength
         case .changePasscode:
             return setupStep == .verifyCurrent ? security.passcodeLength : selectedOnboardingLength
-        case .standardLock, .unlockFromDecoy:
+        case .standardLock, .unlockFromDecoy, .disablePasscodeConfirm:
             return security.passcodeLength
         }
     }
 
     private var shouldShowBiometricButton: Bool {
         switch mode {
-        case .standardLock, .unlockFromDecoy:
+        case .standardLock, .unlockFromDecoy, .disablePasscodeConfirm:
             return security.biometricsEnabled && security.canUseBiometrics()
         default:
             return false
@@ -246,10 +274,12 @@ struct PasscodeLockView: View {
 
     private var headerIconName: String {
         switch mode {
-        case .onboardingSetup:
+        case .onboardingSetup, .enableNewPasscode:
             return "lock.shield.fill"
         case .changePasscode:
             return "key.fill"
+        case .disablePasscodeConfirm:
+            return "lock.open.fill"
         default:
             return "lock.fill"
         }
@@ -259,32 +289,40 @@ struct PasscodeLockView: View {
         switch mode {
         case .onboardingSetup:
             return setupStep == .confirmCode ? "Confirmez le code" : "Bienvenue dans Note's"
+        case .enableNewPasscode:
+            return setupStep == .confirmCode ? "Confirmez le code" : "Activer un code secret"
         case .changePasscode:
             switch setupStep {
             case .verifyCurrent: return "Code actuel"
             case .chooseLengthAndCode: return "Nouveau code secret"
             case .confirmCode: return "Confirmez le nouveau code"
             }
+        case .disablePasscodeConfirm:
+            return "Désactiver le code"
         case .standardLock, .unlockFromDecoy:
             return "Saisissez le code"
         }
     }
 
     private var effectiveSubtitle: String {
-        if !statusSubtitle.isEmpty {
-            return statusSubtitle
-        }
+        if !statusSubtitle.isEmpty { return statusSubtitle }
         switch mode {
         case .onboardingSetup:
             return setupStep == .confirmCode
                 ? "Saisissez une seconde fois votre code secret."
-                : "Choisissez votre code secret. Un code erroné ouvrira automatiquement l'application Notes locale."
+                : "Créez un code secret pour activer le leurre Notes, ou continuez librement sans code."
+        case .enableNewPasscode:
+            return setupStep == .confirmCode
+                ? "Saisissez à nouveau le code choisi."
+                : "Choisissez un code à 4, 6 ou 8 chiffres pour protéger Note's."
         case .changePasscode:
             switch setupStep {
-            case .verifyCurrent: return "Entrez votre code secret actuel pour continuer."
-            case .chooseLengthAndCode: return "Choisissez la longueur et saisissez votre nouveau code."
+            case .verifyCurrent: return "Entrez votre code secret actuel."
+            case .chooseLengthAndCode: return "Choisissez votre nouveau code secret."
             case .confirmCode: return "Confirmez votre nouveau code secret."
             }
+        case .disablePasscodeConfirm:
+            return "Entrez votre code actuel pour désactiver le verrouillage."
         case .standardLock, .unlockFromDecoy:
             return "Entrez vos \(security.passcodeLength) chiffres pour continuer"
         }
@@ -294,12 +332,14 @@ struct PasscodeLockView: View {
 
     private func configureInitialMode() {
         switch mode {
-        case .onboardingSetup:
+        case .onboardingSetup, .enableNewPasscode:
             setupStep = .chooseLengthAndCode
             selectedOnboardingLength = 4
         case .changePasscode:
             setupStep = .verifyCurrent
             selectedOnboardingLength = security.passcodeLength
+        case .disablePasscodeConfirm:
+            setupStep = .verifyCurrent
         case .standardLock:
             if !didTriggerAutoBiometric && security.biometricsEnabled {
                 didTriggerAutoBiometric = true
@@ -321,8 +361,7 @@ struct PasscodeLockView: View {
 
     private func handleDigitTap(_ digit: String) {
         guard digits.count < targetCodeLength else { return }
-        let impact = UIImpactFeedbackGenerator(style: .light)
-        impact.impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         statusSubtitle = ""
         digits.append(digit)
 
@@ -336,8 +375,7 @@ struct PasscodeLockView: View {
 
     private func handleDeleteTap() {
         guard !digits.isEmpty else { return }
-        let impact = UIImpactFeedbackGenerator(style: .soft)
-        impact.impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         digits.removeLast()
     }
 
@@ -360,9 +398,7 @@ struct PasscodeLockView: View {
             if setupStep == .chooseLengthAndCode {
                 firstDraftCode = code
                 digits = ""
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    setupStep = .confirmCode
-                }
+                withAnimation(.easeInOut(duration: 0.2)) { setupStep = .confirmCode }
             } else {
                 if code == firstDraftCode {
                     security.completeOnboarding(
@@ -370,13 +406,43 @@ struct PasscodeLockView: View {
                         enableBiometrics: enableBiometricsToggle && security.canUseBiometrics()
                     )
                 } else {
-                    let gen = UINotificationFeedbackGenerator()
-                    gen.notificationOccurred(.error)
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
                     triggerShake()
                     digits = ""
                     setupStep = .chooseLengthAndCode
-                    statusSubtitle = "Les deux codes ne correspondent pas. Réessayez."
+                    statusSubtitle = "Les deux codes ne correspondent pas."
                 }
+            }
+
+        case .enableNewPasscode(let onFinished):
+            if setupStep == .chooseLengthAndCode {
+                firstDraftCode = code
+                digits = ""
+                withAnimation(.easeInOut(duration: 0.2)) { setupStep = .confirmCode }
+            } else {
+                if code == firstDraftCode {
+                    _ = security.saveNewPasscode(code)
+                    security.biometricsEnabled = enableBiometricsToggle && security.canUseBiometrics()
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    onFinished()
+                } else {
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    triggerShake()
+                    digits = ""
+                    setupStep = .chooseLengthAndCode
+                    statusSubtitle = "Les codes ne correspondent pas."
+                }
+            }
+
+        case .disablePasscodeConfirm(let onDisabled):
+            if security.verifyPasscode(code) {
+                security.disablePasscodeProtection()
+                onDisabled()
+            } else {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                triggerShake()
+                digits = ""
+                statusSubtitle = "Code incorrect."
             }
 
         case .changePasscode(let onFinished):
@@ -386,8 +452,7 @@ struct PasscodeLockView: View {
                     digits = ""
                     withAnimation { setupStep = .chooseLengthAndCode }
                 } else {
-                    let gen = UINotificationFeedbackGenerator()
-                    gen.notificationOccurred(.error)
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
                     triggerShake()
                     digits = ""
                     statusSubtitle = "Code actuel incorrect."
@@ -399,12 +464,10 @@ struct PasscodeLockView: View {
             case .confirmCode:
                 if code == firstDraftCode {
                     _ = security.saveNewPasscode(code)
-                    let gen = UINotificationFeedbackGenerator()
-                    gen.notificationOccurred(.success)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
                     onFinished()
                 } else {
-                    let gen = UINotificationFeedbackGenerator()
-                    gen.notificationOccurred(.error)
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
                     triggerShake()
                     digits = ""
                     setupStep = .chooseLengthAndCode
@@ -427,8 +490,7 @@ struct PasscodeLockView: View {
                 security.unlockFromDecoy()
                 onUnlocked()
             } else {
-                let gen = UINotificationFeedbackGenerator()
-                gen.notificationOccurred(.error)
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
                 triggerShake()
                 digits = ""
                 statusSubtitle = "Code incorrect"

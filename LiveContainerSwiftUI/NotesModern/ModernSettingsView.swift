@@ -21,6 +21,8 @@ struct ModernSettingsView: View {
     @State private var isViewAppeared = false
 
     @State private var showChangePasscodeModal = false
+    @State private var showEnablePasscodeModal = false
+    @State private var showDisablePasscodeModal = false
     @State private var errorShow = false
     @State private var errorInfo = ""
     @State private var successShow = false
@@ -61,99 +63,224 @@ struct ModernSettingsView: View {
 
     var body: some View {
         NavigationView {
-            List {
-                // MARK: 1. Security & Local Apple Notes Decoy
-                Section {
-                    Button {
-                        security.lockNow(openDecoyDirectly: true)
-                    } label: {
-                        settingsLabel(
-                            icon: "note.text",
-                            color: Color(red: 0.96, green: 0.60, blue: 0.08),
-                            title: "Basculer vers le leurre Notes"
-                        )
-                    }
+            ZStack {
+                NotesAmbientWallpaper()
 
-                    Button {
-                        security.lockNow(openDecoyDirectly: false)
-                    } label: {
-                        settingsLabel(
-                            icon: "lock.fill",
-                            color: .orange,
-                            title: "Verrouiller sur le clavier secret"
-                        )
-                    }
+                List {
+                    // MARK: 0. Hero Profile Banner
+                    Section {
+                        HStack(spacing: 15) {
+                            Image("NotesBrandIcon")
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                                .scaleEffect(1.08)
+                                .frame(width: 62, height: 62)
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 4)
 
-                    Button {
-                        showChangePasscodeModal = true
-                    } label: {
-                        HStack {
-                            settingsLabel(
-                                icon: "key.fill",
-                                color: .blue,
-                                title: "Modifier le code secret"
-                            )
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 7) {
+                                    Text("Note's")
+                                        .font(.system(size: 21, weight: .bold, design: .rounded))
+                                    Text("2.0")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color(red: 1.0, green: 0.62, blue: 0.10),
+                                                    Color(red: 0.94, green: 0.44, blue: 0.02)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            ),
+                                            in: Capsule()
+                                        )
+                                }
+
+                                Text("\(sharedModel.apps.count + sharedModel.hiddenApps.count) app(s) • \(localNotesStore.activeNotesCount) note(s) locales")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+
+                                HStack(spacing: 6) {
+                                    Label(
+                                        certificateDataFound ? "JIT-Less actif" : "Sans certificat",
+                                        systemImage: certificateDataFound ? "checkmark.seal.fill" : "clock.fill"
+                                    )
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(certificateDataFound ? .green : .orange)
+
+                                    Text("•")
+                                        .foregroundColor(.secondary)
+
+                                    Text(security.isPasscodeEnabled ? "Code actif" : "Sans code")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(security.isPasscodeEnabled ? .blue : .secondary)
+                                }
+                            }
                             Spacer()
-                            Text("\(security.passcodeLength) chiffres")
-                                .font(.system(size: 14))
-                                .foregroundColor(.secondary)
                         }
+                        .padding(.vertical, 6)
                     }
 
-                    if security.canUseBiometrics() {
-                        Toggle(isOn: $security.biometricsEnabled) {
+                    // MARK: 1. Appearance Mode Selector (Auto / Clair / Sombre)
+                    Section {
+                        HStack(spacing: 10) {
+                            ForEach(NotesAppearanceMode.allCases) { mode in
+                                appearanceOptionCard(mode)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    } header: {
+                        Text("Thème & Apparence")
+                    } footer: {
+                        Text("Basculez instantanément entre le mode Automatique iOS, Clair ou Sombre sur l'ensemble de Note's et sa barre Liquid Glass.")
+                    }
+
+                    // MARK: 2. Security & Optional Passcode + Local Apple Notes
+                    Section {
+                        if security.isPasscodeEnabled {
+                            Button {
+                                security.lockNow(openDecoyDirectly: true)
+                            } label: {
+                                settingsLabel(
+                                    icon: "note.text",
+                                    color: Color(red: 0.96, green: 0.60, blue: 0.08),
+                                    title: "Basculer vers le leurre Notes"
+                                )
+                            }
+
+                            Button {
+                                security.lockNow(openDecoyDirectly: false)
+                            } label: {
+                                settingsLabel(
+                                    icon: "lock.fill",
+                                    color: .orange,
+                                    title: "Verrouiller sur le clavier secret"
+                                )
+                            }
+
+                            Button {
+                                showChangePasscodeModal = true
+                            } label: {
+                                HStack {
+                                    settingsLabel(
+                                        icon: "key.fill",
+                                        color: .blue,
+                                        title: "Modifier le code secret"
+                                    )
+                                    Spacer()
+                                    Text("\(security.passcodeLength) chiffres")
+                                        .font(.system(size: 14))
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+
+                            if security.canUseBiometrics() {
+                                Toggle(isOn: $security.biometricsEnabled) {
+                                    settingsLabel(
+                                        icon: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid",
+                                        color: .green,
+                                        title: "Déverrouiller avec \(security.biometricTypeString)"
+                                    )
+                                }
+                                .tint(.green)
+                            }
+
+                            Toggle(isOn: $security.stealthLaunchIntoNotes) {
+                                settingsLabel(
+                                    icon: "eye.slash.fill",
+                                    color: .indigo,
+                                    title: "Lancement furtif direct sur Notes"
+                                )
+                            }
+                            .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+
+                            Toggle(isOn: $security.wrongCodeOpensDecoy) {
+                                settingsLabel(
+                                    icon: "theatermasks.fill",
+                                    color: .purple,
+                                    title: "Code erroné ouvre Notes"
+                                )
+                            }
+                            .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+
+                            Picker(selection: $security.autoLockDelay) {
+                                ForEach(NotesAutoLockDelay.allCases) { option in
+                                    Text(option.title).tag(option)
+                                }
+                            } label: {
+                                settingsLabel(
+                                    icon: "timer",
+                                    color: .red,
+                                    title: "Verrouillage automatique"
+                                )
+                            }
+
+                            Button(role: .destructive) {
+                                showDisablePasscodeModal = true
+                            } label: {
+                                settingsLabel(
+                                    icon: "lock.open.fill",
+                                    color: .red,
+                                    title: "Désactiver le code secret (Sans code)"
+                                )
+                            }
+                        } else {
+                            // Mode Sans Code Actif
+                            HStack {
+                                settingsLabel(
+                                    icon: "lock.open.fill",
+                                    color: .green,
+                                    title: "Protection par code"
+                                )
+                                Spacer()
+                                Text("Désactivée")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(.secondary)
+                            }
+
+                            Button {
+                                showEnablePasscodeModal = true
+                            } label: {
+                                settingsLabel(
+                                    icon: "lock.shield.fill",
+                                    color: Color(red: 0.98, green: 0.56, blue: 0.06),
+                                    title: "Configurer un code secret"
+                                )
+                            }
+
+                            Button {
+                                security.openLocalNotesScratchpad()
+                            } label: {
+                                settingsLabel(
+                                    icon: "note.text",
+                                    color: .orange,
+                                    title: "Ouvrir le bloc-notes local"
+                                )
+                            }
+                        }
+
+                        Toggle(isOn: $security.privacyBlurEnabled) {
                             settingsLabel(
-                                icon: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid",
-                                color: .green,
-                                title: "Déverrouiller avec \(security.biometricTypeString)"
+                                icon: "rectangle.portrait.on.rectangle.portrait.angled.fill",
+                                color: .teal,
+                                title: "Flou de confidentialité multitâche"
                             )
                         }
-                        .tint(.green)
-                    }
-
-                    Toggle(isOn: $security.stealthLaunchIntoNotes) {
-                        settingsLabel(
-                            icon: "eye.slash.fill",
-                            color: .indigo,
-                            title: "Lancement furtif direct sur Notes"
-                        )
-                    }
-                    .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
-
-                    Toggle(isOn: $security.wrongCodeOpensDecoy) {
-                        settingsLabel(
-                            icon: "theatermasks.fill",
-                            color: .purple,
-                            title: "Code erroné ouvre Notes"
-                        )
-                    }
-                    .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
-
-                    Picker(selection: $security.autoLockDelay) {
-                        ForEach(NotesAutoLockDelay.allCases) { option in
-                            Text(option.title).tag(option)
+                        .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+                    } header: {
+                        Text("Sécurité & Bloc-Notes Local")
+                    } footer: {
+                        if security.isPasscodeEnabled {
+                            Text("Depuis le leurre Notes (\(localNotesStore.activeNotesCount) note\(localNotesStore.activeNotesCount > 1 ? "s" : "") stockée\(localNotesStore.activeNotesCount > 1 ? "s" : "") en local hors iCloud), saisissez votre code dans Rechercher ou tapez « code= » dans une note pour revenir ici.")
+                        } else {
+                            Text("Vous utilisez Note's sans code secret : l'application s'ouvre directement sur vos apps. Vous pouvez activer un code ou ouvrir le bloc-notes local à tout moment.")
                         }
-                    } label: {
-                        settingsLabel(
-                            icon: "timer",
-                            color: .red,
-                            title: "Verrouillage automatique"
-                        )
                     }
-
-                    Toggle(isOn: $security.privacyBlurEnabled) {
-                        settingsLabel(
-                            icon: "rectangle.portrait.on.rectangle.portrait.angled.fill",
-                            color: .teal,
-                            title: "Flou de confidentialité multitâche"
-                        )
-                    }
-                    .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
-                } header: {
-                    Text("Sécurité & Leurre Notes Local")
-                } footer: {
-                    Text("Depuis le leurre Notes (\(localNotesStore.activeNotesCount) note\(localNotesStore.activeNotesCount > 1 ? "s" : "") stockée\(localNotesStore.activeNotesCount > 1 ? "s" : "") en local hors iCloud), saisissez votre code secret dans la barre Rechercher ou tapez « code= » dans une note pour revenir ici.")
-                }
 
                 // MARK: 2. JIT-Less Signing & Certificate
                 if sharedModel.multiLCStatus != 2 {
@@ -406,14 +533,14 @@ struct ModernSettingsView: View {
                     Text("Stockage & Comportement")
                 } footer: {
                     VStack(spacing: 6) {
-                        Text("Note's • Architecture LiveContainer iOS 26")
+                        Text("Note's v2.0 • Architecture LiveContainer iOS 26")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                         Text(LCUtils.getVersionInfo())
                             .font(.system(size: 11, design: .monospaced))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 14)
-                    .padding(.bottom, 92)
+                    .padding(.bottom, 20)
                     .onTapGesture(count: 5) {
                         sharedModel.developerMode = true
                     }
@@ -434,7 +561,9 @@ struct ModernSettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
             .navigationTitle("Réglages")
+            }
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .fullScreenCover(isPresented: $showChangePasscodeModal) {
@@ -444,17 +573,27 @@ struct ModernSettingsView: View {
                     successInfo = "Votre code secret a bien été mis à jour."
                     successShow = true
                 })
-                Button {
-                    showChangePasscodeModal = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.primary.opacity(0.75))
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .padding(.top, 16)
-                .padding(.trailing, 20)
+                modalCloseButton { showChangePasscodeModal = false }
+            }
+        }
+        .fullScreenCover(isPresented: $showEnablePasscodeModal) {
+            ZStack(alignment: .topTrailing) {
+                PasscodeLockView(mode: .enableNewPasscode {
+                    showEnablePasscodeModal = false
+                    successInfo = "Protection par code secret activée."
+                    successShow = true
+                })
+                modalCloseButton { showEnablePasscodeModal = false }
+            }
+        }
+        .fullScreenCover(isPresented: $showDisablePasscodeModal) {
+            ZStack(alignment: .topTrailing) {
+                PasscodeLockView(mode: .disablePasscodeConfirm {
+                    showDisablePasscodeModal = false
+                    successInfo = "Code secret désactivé. Note's s'ouvre désormais directement."
+                    successShow = true
+                })
+                modalCloseButton { showDisablePasscodeModal = false }
             }
         }
         .alert("Erreur", isPresented: $errorShow) {
@@ -520,7 +659,91 @@ struct ModernSettingsView: View {
         }
     }
 
-    // MARK: - Apple Settings Row Helper
+    // MARK: - Apple Settings Row & Appearance Helpers
+
+    private func appearanceOptionCard(_ mode: NotesAppearanceMode) -> some View {
+        let isSelected = security.appearanceMode == mode
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                security.appearanceMode = mode
+            }
+        } label: {
+            VStack(spacing: 8) {
+                // Miniature iOS Screen Preview
+                ZStack {
+                    switch mode {
+                    case .light:
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color(red: 0.96, green: 0.95, blue: 0.93))
+                        miniScreenMockup(isDark: false)
+                    case .dark:
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color(red: 0.08, green: 0.09, blue: 0.13))
+                        miniScreenMockup(isDark: true)
+                    case .auto:
+                        HStack(spacing: 0) {
+                            Color(red: 0.96, green: 0.95, blue: 0.93)
+                            Color(red: 0.08, green: 0.09, blue: 0.13)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        miniScreenMockup(isDark: false)
+                            .opacity(0.88)
+                    }
+                }
+                .frame(height: 62)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? Color(red: 0.98, green: 0.56, blue: 0.06) : Color.primary.opacity(0.10),
+                            lineWidth: isSelected ? 2.2 : 0.8
+                        )
+                )
+
+                HStack(spacing: 4) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : mode.iconName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(isSelected ? Color(red: 0.98, green: 0.56, blue: 0.06) : .secondary)
+                    Text(mode.title)
+                        .font(.system(size: 12.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                        .foregroundColor(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func miniScreenMockup(isDark: Bool) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 5) {
+                ForEach(0..<4, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(idx == 0
+                              ? Color(red: 0.98, green: 0.56, blue: 0.06)
+                              : (isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.14)))
+                        .frame(width: 11, height: 11)
+                }
+            }
+            Spacer().frame(height: 6)
+            Capsule()
+                .fill(isDark ? Color.white.opacity(0.20) : Color.white.opacity(0.85))
+                .frame(width: 48, height: 9)
+        }
+    }
+
+    private func modalCloseButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(.primary.opacity(0.75))
+                .frame(width: 34, height: 34)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .padding(.top, 16)
+        .padding(.trailing, 20)
+    }
 
     private func settingsLabel(icon: String, color: Color, title: String) -> some View {
         HStack(spacing: 12) {

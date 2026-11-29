@@ -2,303 +2,235 @@
 //  LiquidGlassDock.swift
 //  Note's
 //
-//  4-Icon Floating Dock (Apps, Sources, Tweaks, Réglages) with Apple Liquid Glass Morphing Cursor
+//  Exact Native Apple iOS 26 UITabBarController ("Liquid Glass Apple de base" — Identical to calcul'ette)
 //
 
 import SwiftUI
 import UIKit
 
-struct NotesDockItem: Identifiable, Equatable {
-    let id: LCTabIdentifier
-    let title: String
-    let icon: String
-    let activeIcon: String
-}
-
-struct LiquidGlassDock: View {
+/// Hosts the 4 tabs (Apps, Sources, Tweaks, Réglages) inside a genuine UIKit UITabBarController
+/// configured identically to calcul'ette's TabBarController_V37 so iOS 26 renders Apple's native
+/// hardware Liquid Glass tab bar, morphing glass lens cursor, and scroll-edge refraction.
+struct NativeAppleLiquidGlassTabShell: UIViewControllerRepresentable {
     @Binding var selectedTab: LCTabIdentifier
-    var isSecondaryLC: Bool = false
+    let isSecondaryLC: Bool
+    let sharedModel: SharedModel
+    let sortManager: LCAppSortManager
+    let downloadHelper: DownloadHelper
+    let sceneDelegate: SceneDelegate
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    @State private var dragX: CGFloat? = nil
-    @State private var isInteracting: Bool = false
-    @State private var velocityStretch: CGFloat = 1.0
-    @State private var lastHoveredTab: LCTabIdentifier? = nil
-
-    private var items: [NotesDockItem] {
-        if isSecondaryLC {
-            return [
-                NotesDockItem(id: .apps, title: "Apps", icon: "square.grid.2x2", activeIcon: "square.grid.2x2.fill"),
-                NotesDockItem(id: .settings, title: "Réglages", icon: "gearshape", activeIcon: "gearshape.fill")
-            ]
-        }
-        return [
-            NotesDockItem(id: .apps, title: "Apps", icon: "square.grid.2x2", activeIcon: "square.grid.2x2.fill"),
-            NotesDockItem(id: .sources, title: "Sources", icon: "sparkles.rectangle.stack", activeIcon: "sparkles.rectangle.stack.fill"),
-            NotesDockItem(id: .tweaks, title: "Tweaks", icon: "wrench.and.screwdriver", activeIcon: "wrench.and.screwdriver.fill"),
-            NotesDockItem(id: .settings, title: "Réglages", icon: "gearshape", activeIcon: "gearshape.fill")
-        ]
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
     }
 
-    private var activeIndex: Int {
-        items.firstIndex(where: { $0.id == selectedTab }) ?? 0
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let totalWidth = geo.size.width
-            let horizontalInset: CGFloat = 6
-            let innerWidth = max(1, totalWidth - horizontalInset * 2)
-            let count = max(1, items.count)
-            let slotWidth = innerWidth / CGFloat(count)
-            let cursorWidth = max(56, slotWidth - 4)
-            let cursorHeight: CGFloat = 54
-
-            let targetCenterX = horizontalInset + slotWidth * (CGFloat(activeIndex) + 0.5)
-            let currentCenterX: CGFloat = {
-                if let dragX {
-                    let minX = horizontalInset + slotWidth * 0.5
-                    let maxX = totalWidth - horizontalInset - slotWidth * 0.5
-                    if dragX < minX {
-                        return minX - pow(minX - dragX, 0.55)
-                    } else if dragX > maxX {
-                        return maxX + pow(dragX - maxX, 0.55)
-                    }
-                    return dragX
+    func makeUIViewController(context: Context) -> NativeNotesTabBarController {
+        let controller = NativeNotesTabBarController(
+            isSecondaryLC: isSecondaryLC,
+            sharedModel: sharedModel,
+            sortManager: sortManager,
+            downloadHelper: downloadHelper,
+            sceneDelegate: sceneDelegate,
+            onTabSelected: { newTab in
+                if context.coordinator.parent.selectedTab != newTab {
+                    context.coordinator.parent.selectedTab = newTab
                 }
-                return targetCenterX
-            }()
-
-            ZStack {
-                // Outer Floating Dock Glass Shell
-                dockBackgroundShell
-
-                // Interactive Morphing Apple Liquid Glass Cursor Droplet
-                LiquidGlassCursorLens(
-                    isInteracting: isInteracting,
-                    colorScheme: colorScheme
-                )
-                .frame(width: cursorWidth, height: cursorHeight)
-                .scaleEffect(
-                    x: isInteracting ? 1.09 : velocityStretch,
-                    y: isInteracting ? 1.11 : (2.0 - velocityStretch)
-                )
-                .position(x: currentCenterX, y: geo.size.height * 0.5)
-                .animation(.spring(response: 0.34, dampingFraction: 0.74), value: activeIndex)
-                .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.80), value: dragX)
-                .animation(.spring(response: 0.28, dampingFraction: 0.70), value: isInteracting)
-                .animation(.spring(response: 0.30, dampingFraction: 0.65), value: velocityStretch)
-
-                // 4 Dock Tab Items (Apps, Sources, Tweaks, Réglages)
-                HStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                        let isSelected = (item.id == selectedTab)
-                        let iconDistance: CGFloat = abs(currentCenterX - (horizontalInset + slotWidth * (CGFloat(idx) + 0.5)))
-                        let proximity = max(0, 1.0 - (iconDistance / slotWidth))
-
-                        VStack(spacing: 3) {
-                            Image(systemName: isSelected ? item.activeIcon : item.icon)
-                                .font(.system(size: 20, weight: isSelected ? .semibold : .medium))
-                                .scaleEffect(1.0 + (isInteracting ? proximity * 0.12 : (isSelected ? 0.05 : 0.0)))
-                                .symbolRenderingMode(.hierarchical)
-
-                            Text(item.title)
-                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium, design: .rounded))
-                                .lineLimit(1)
-                        }
-                        .foregroundColor(
-                            isSelected
-                                ? activeTint(for: colorScheme)
-                                : Color.primary.opacity(colorScheme == .dark ? 0.68 : 0.62)
-                        )
-                        .frame(width: slotWidth, height: geo.size.height)
-                        .contentShape(Rectangle())
-                    }
-                }
-                .padding(.horizontal, horizontalInset)
             }
-            .contentShape(Capsule())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !isInteracting {
-                            isInteracting = true
-                            lastHoveredTab = selectedTab
-                        }
-                        dragX = value.location.x
-
-                        let clampedRelative = max(0, min(innerWidth - 0.01, value.location.x - horizontalInset))
-                        let hoveredIdx = max(0, min(count - 1, Int(clampedRelative / slotWidth)))
-                        let candidateTab = items[hoveredIdx].id
-
-                        if candidateTab != selectedTab {
-                            triggerMorphPulse()
-                            let feedback = UISelectionFeedbackGenerator()
-                            feedback.selectionChanged()
-                            selectedTab = candidateTab
-                            lastHoveredTab = candidateTab
-                        }
-                    }
-                    .onEnded { value in
-                        let clampedRelative = max(0, min(innerWidth - 0.01, value.location.x - horizontalInset))
-                        let finalIdx = max(0, min(count - 1, Int(clampedRelative / slotWidth)))
-                        let chosen = items[finalIdx].id
-                        if chosen != selectedTab {
-                            triggerMorphPulse()
-                            let impact = UIImpactFeedbackGenerator(style: .light)
-                            impact.impactOccurred()
-                            selectedTab = chosen
-                        } else if lastHoveredTab == chosen && abs(value.translation.width) < 6 {
-                            let impact = UIImpactFeedbackGenerator(style: .soft)
-                            impact.impactOccurred()
-                        }
-                        dragX = nil
-                        isInteracting = false
-                        lastHoveredTab = nil
-                    }
-            )
-        }
-        .frame(height: 66)
-        .padding(.horizontal, 18)
+        )
+        controller.syncSelectedTab(selectedTab)
+        return controller
     }
 
-    private func activeTint(for scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 1.0, green: 0.66, blue: 0.16)
-            : Color(red: 0.92, green: 0.46, blue: 0.02)
+    func updateUIViewController(_ uiViewController: NativeNotesTabBarController, context: Context) {
+        context.coordinator.parent = self
+        uiViewController.syncSelectedTab(selectedTab)
+        uiViewController.refreshAppearance()
     }
 
-    private func triggerMorphPulse() {
-        velocityStretch = 1.13
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-            velocityStretch = 1.0
-        }
-    }
-
-    @ViewBuilder
-    private var dockBackgroundShell: some View {
-        let baseCapsule = Capsule(style: .continuous)
-        if #available(iOS 26.0, *) {
-            baseCapsule
-                .fill(.ultraThinMaterial)
-                .glassEffect(.regular, in: .capsule)
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.12), radius: 22, x: 0, y: 10)
-        } else {
-            baseCapsule
-                .fill(.ultraThinMaterial)
-                .background(
-                    baseCapsule
-                        .fill(
-                            colorScheme == .dark
-                                ? Color.white.opacity(0.05)
-                                : Color.white.opacity(0.52)
-                        )
-                )
-                .overlay(
-                    baseCapsule
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.36 : 0.85),
-                                    Color.white.opacity(colorScheme == .dark ? 0.08 : 0.25),
-                                    Color.white.opacity(colorScheme == .dark ? 0.22 : 0.65)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.9
-                        )
-                )
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.13), radius: 22, x: 0, y: 10)
+    final class Coordinator {
+        var parent: NativeAppleLiquidGlassTabShell
+        init(parent: NativeAppleLiquidGlassTabShell) {
+            self.parent = parent
         }
     }
 }
 
-// MARK: - Refractive Apple Liquid Glass Cursor Droplet
+final class NativeNotesTabBarController: UITabBarController, UITabBarControllerDelegate {
+    private let isSecondaryLC: Bool
+    private let sharedModel: SharedModel
+    private let sortManager: LCAppSortManager
+    private let downloadHelper: DownloadHelper
+    private let sceneDelegate: SceneDelegate
+    private let onTabSelected: (LCTabIdentifier) -> Void
 
-private struct LiquidGlassCursorLens: View {
-    let isInteracting: Bool
-    let colorScheme: ColorScheme
+    private var orderedIdentifiers: [LCTabIdentifier] = []
 
-    var body: some View {
-        let shape = Capsule(style: .continuous)
+    init(
+        isSecondaryLC: Bool,
+        sharedModel: SharedModel,
+        sortManager: LCAppSortManager,
+        downloadHelper: DownloadHelper,
+        sceneDelegate: SceneDelegate,
+        onTabSelected: @escaping (LCTabIdentifier) -> Void
+    ) {
+        self.isSecondaryLC = isSecondaryLC
+        self.sharedModel = sharedModel
+        self.sortManager = sortManager
+        self.downloadHelper = downloadHelper
+        self.sceneDelegate = sceneDelegate
+        self.onTabSelected = onTabSelected
+        super.init(nibName: nil, bundle: nil)
+    }
 
-        ZStack {
-            // Luminous Refractive Body
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [
-                                Color.white.opacity(isInteracting ? 0.26 : 0.17),
-                                Color(red: 1.0, green: 0.65, blue: 0.20).opacity(isInteracting ? 0.22 : 0.13),
-                                Color.white.opacity(isInteracting ? 0.12 : 0.07)
-                            ]
-                            : [
-                                Color.white.opacity(isInteracting ? 0.96 : 0.88),
-                                Color(red: 1.0, green: 0.95, blue: 0.88).opacity(isInteracting ? 0.92 : 0.80),
-                                Color.white.opacity(isInteracting ? 0.86 : 0.72)
-                            ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
-            // Top Curved Specular Caustic Glare
-            GeometryReader { g in
-                Ellipse()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.45 : 0.95),
-                                Color.white.opacity(0.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: g.size.width * 0.78, height: g.size.height * 0.46)
-                    .position(x: g.size.width * 0.5, y: g.size.height * 0.24)
-            }
-            .clipShape(shape)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        delegate = self
+        setupTabs()
+        refreshAppearance()
+    }
 
-            // Prismatic Liquid Glass Rim Stroke
-            shape
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.68 : 1.0),
-                            Color(red: 1.0, green: 0.72, blue: 0.30).opacity(isInteracting ? 0.65 : 0.30),
-                            Color(red: 0.55, green: 0.82, blue: 1.0).opacity(isInteracting ? 0.45 : 0.15),
-                            Color.white.opacity(colorScheme == .dark ? 0.38 : 0.85)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: isInteracting ? 1.35 : 0.95
-                )
+    private func setupTabs() {
+        var controllers: [UIViewController] = []
+        var ids: [LCTabIdentifier] = []
+
+        // 1. Apps (SpringBoard Home Screen Grid)
+        let appsRoot = SpringBoardAppsView()
+            .environmentObject(sharedModel)
+            .environmentObject(sortManager)
+            .environmentObject(downloadHelper)
+            .environmentObject(sceneDelegate)
+        let appsVC = UIHostingController(rootView: appsRoot)
+        appsVC.view.backgroundColor = .clear
+        appsVC.tabBarItem = UITabBarItem(
+            title: "Apps",
+            image: UIImage(systemName: "square.grid.2x2"),
+            selectedImage: UIImage(systemName: "square.grid.2x2.fill")
+        )
+        // Ensure Apps view is loaded so 1-tap IPA installation from Sources is always listening
+        appsVC.loadViewIfNeeded()
+        controllers.append(appsVC)
+        ids.append(.apps)
+
+        if !isSecondaryLC {
+            // 2. Sources (App Store Catalog)
+            let sourcesRoot = ModernSourcesView()
+                .environmentObject(sharedModel)
+                .environmentObject(downloadHelper)
+                .environmentObject(sceneDelegate)
+            let sourcesVC = UIHostingController(rootView: sourcesRoot)
+            sourcesVC.view.backgroundColor = .clear
+            sourcesVC.tabBarItem = UITabBarItem(
+                title: "Sources",
+                image: UIImage(systemName: "sparkles.rectangle.stack"),
+                selectedImage: UIImage(systemName: "sparkles.rectangle.stack.fill")
+            )
+            controllers.append(sourcesVC)
+            ids.append(.sources)
+
+            // 3. Tweaks (Dynamic Libraries Studio)
+            let tweaksRoot = ModernTweaksView()
+                .environmentObject(sharedModel)
+                .environmentObject(sceneDelegate)
+            let tweaksVC = UIHostingController(rootView: tweaksRoot)
+            tweaksVC.view.backgroundColor = .clear
+            tweaksVC.tabBarItem = UITabBarItem(
+                title: "Tweaks",
+                image: UIImage(systemName: "wrench.and.screwdriver"),
+                selectedImage: UIImage(systemName: "wrench.and.screwdriver.fill")
+            )
+            controllers.append(tweaksVC)
+            ids.append(.tweaks)
         }
-        .shadow(
-            color: Color(red: 0.98, green: 0.58, blue: 0.08).opacity(isInteracting ? 0.26 : 0.10),
-            radius: isInteracting ? 14 : 6,
-            x: 0,
-            y: isInteracting ? 5 : 2
+
+        // 4. Réglages
+        let settingsRoot = ModernSettingsView()
+            .environmentObject(sharedModel)
+            .environmentObject(sceneDelegate)
+        let settingsVC = UIHostingController(rootView: settingsRoot)
+        settingsVC.view.backgroundColor = .clear
+        settingsVC.tabBarItem = UITabBarItem(
+            title: "Réglages",
+            image: UIImage(systemName: "gearshape"),
+            selectedImage: UIImage(systemName: "gearshape.fill")
         )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.08),
-            radius: isInteracting ? 10 : 4,
-            x: 0,
-            y: 3
-        )
+        controllers.append(settingsVC)
+        ids.append(.settings)
+
+        self.orderedIdentifiers = ids
+        setViewControllers(controllers, animated: false)
+        tabBar.isHidden = false
+    }
+
+    /// Exact same UITabBarAppearance setup as calcul'ette's TabBarController_V37:
+    /// Lets iOS 26 render Apple's native base Liquid Glass tab bar & interactive lens cursor!
+    func refreshAppearance() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+
+        let selectedColor = UIColor.systemOrange
+        let unselectedColor = UIColor.secondaryLabel
+
+        for itemAppearance in [
+            appearance.stackedLayoutAppearance,
+            appearance.inlineLayoutAppearance,
+            appearance.compactInlineLayoutAppearance
+        ] {
+            itemAppearance.selected.iconColor = selectedColor
+            itemAppearance.selected.titleTextAttributes = [.foregroundColor: selectedColor]
+            itemAppearance.normal.iconColor = unselectedColor
+            itemAppearance.normal.titleTextAttributes = [.foregroundColor: unselectedColor]
+        }
+
+        tabBar.standardAppearance = appearance
+        if #available(iOS 15.0, *) {
+            tabBar.scrollEdgeAppearance = appearance
+        }
+
+        tabBar.tintColor = selectedColor
+        tabBar.unselectedItemTintColor = unselectedColor
+    }
+
+    func syncSelectedTab(_ tab: LCTabIdentifier) {
+        guard let idx = orderedIdentifiers.firstIndex(of: tab) else { return }
+        if selectedIndex != idx {
+            selectedIndex = idx
+        }
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        if selectedViewController === viewController {
+            let impact = UIImpactFeedbackGenerator(style: .light)
+            impact.impactOccurred()
+        }
+        return true
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        let idx = tabBarController.selectedIndex
+        if idx >= 0 && idx < orderedIdentifiers.count {
+            onTabSelected(orderedIdentifiers[idx])
+        }
     }
 }
 
 // MARK: - Ambient iOS 26 Home Screen Wallpaper Surface
 
 struct NotesAmbientWallpaper: View {
-    let theme: NotesWallpaperTheme
+    var explicitTheme: NotesWallpaperTheme? = nil
+    @ObservedObject private var security = NotesSecurityManager.shared
     @Environment(\.colorScheme) private var colorScheme
+
+    init(theme: NotesWallpaperTheme? = nil) {
+        self.explicitTheme = theme
+    }
+
+    private var theme: NotesWallpaperTheme {
+        explicitTheme ?? security.wallpaperTheme
+    }
 
     var body: some View {
         ZStack {
@@ -310,15 +242,15 @@ struct NotesAmbientWallpaper: View {
                     ZStack {
                         Circle()
                             .fill(orbColor1)
-                            .frame(width: geo.size.width * 0.85, height: geo.size.width * 0.85)
-                            .blur(radius: 75)
-                            .offset(x: -geo.size.width * 0.24, y: -geo.size.height * 0.18)
+                            .frame(width: geo.size.width * 0.92, height: geo.size.width * 0.92)
+                            .blur(radius: 82)
+                            .offset(x: -geo.size.width * 0.25, y: -geo.size.height * 0.20)
 
                         Circle()
                             .fill(orbColor2)
-                            .frame(width: geo.size.width * 0.78, height: geo.size.width * 0.78)
-                            .blur(radius: 85)
-                            .offset(x: geo.size.width * 0.28, y: geo.size.height * 0.22)
+                            .frame(width: geo.size.width * 0.85, height: geo.size.width * 0.85)
+                            .blur(radius: 90)
+                            .offset(x: geo.size.width * 0.28, y: geo.size.height * 0.20)
                     }
                 }
                 .ignoresSafeArea()
@@ -332,8 +264,8 @@ struct NotesAmbientWallpaper: View {
         case .ios26Dynamic:
             return LinearGradient(
                 colors: dark
-                    ? [Color(red: 0.06, green: 0.07, blue: 0.11), Color(red: 0.10, green: 0.11, blue: 0.17), Color(red: 0.05, green: 0.06, blue: 0.09)]
-                    : [Color(red: 0.94, green: 0.95, blue: 0.98), Color(red: 0.97, green: 0.95, blue: 0.93), Color(red: 0.92, green: 0.94, blue: 0.98)],
+                    ? [Color(red: 0.05, green: 0.06, blue: 0.10), Color(red: 0.09, green: 0.10, blue: 0.16), Color(red: 0.04, green: 0.05, blue: 0.08)]
+                    : [Color(red: 0.95, green: 0.96, blue: 0.99), Color(red: 0.98, green: 0.96, blue: 0.93), Color(red: 0.93, green: 0.95, blue: 0.99)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -374,7 +306,7 @@ struct NotesAmbientWallpaper: View {
         let dark = (colorScheme == .dark)
         switch theme {
         case .ios26Dynamic:
-            return Color(red: 1.0, green: 0.62, blue: 0.15).opacity(dark ? 0.14 : 0.16)
+            return Color(red: 1.0, green: 0.60, blue: 0.12).opacity(dark ? 0.16 : 0.18)
         case .spatialBlue:
             return Color.cyan.opacity(dark ? 0.16 : 0.20)
         case .auroraViolet:
@@ -390,7 +322,7 @@ struct NotesAmbientWallpaper: View {
         let dark = (colorScheme == .dark)
         switch theme {
         case .ios26Dynamic:
-            return Color(red: 0.32, green: 0.62, blue: 1.0).opacity(dark ? 0.14 : 0.15)
+            return Color(red: 0.30, green: 0.60, blue: 1.0).opacity(dark ? 0.15 : 0.16)
         case .spatialBlue:
             return Color.blue.opacity(dark ? 0.20 : 0.18)
         case .auroraViolet:

@@ -42,25 +42,57 @@ struct ModernTweakFolderScreen: View {
 
     var body: some View {
         ZStack {
-            Color(UIColor.systemGroupedBackground)
-                .ignoresSafeArea()
+            NotesAmbientWallpaper()
 
             List {
                 if isRoot {
                     Section {
-                        HStack(spacing: 16) {
-                            tweakStatPill(
-                                icon: "puzzlepiece.extension.fill",
-                                color: .purple,
-                                value: "\(activeCount)",
-                                label: "Tweaks globaux actifs"
-                            )
-                            tweakStatPill(
-                                icon: "folder.fill",
-                                color: .orange,
-                                value: "\(profileFoldersCount)",
-                                label: "Profils par app"
-                            )
+                        VStack(spacing: 12) {
+                            HStack(spacing: 14) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color(red: 0.62, green: 0.32, blue: 0.96),
+                                                    Color(red: 0.96, green: 0.48, blue: 0.12)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .frame(width: 46, height: 46)
+                                    Image(systemName: "cpu.fill")
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundColor(.white)
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Moteur CydiaSubstrate / ElleKit")
+                                        .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                                    Text("Injection dynamique .dylib, .deb & .framework")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .padding(14)
+                            .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                            HStack(spacing: 12) {
+                                tweakStatPill(
+                                    icon: "puzzlepiece.extension.fill",
+                                    color: .purple,
+                                    value: "\(activeCount)",
+                                    label: "Tweaks globaux actifs"
+                                )
+                                tweakStatPill(
+                                    icon: "folder.fill",
+                                    color: .orange,
+                                    value: "\(profileFoldersCount)",
+                                    label: "Profils par app"
+                                )
+                            }
                         }
                         .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                         .listRowBackground(Color.clear)
@@ -97,10 +129,11 @@ struct ModernTweakFolderScreen: View {
                             ? "Les bibliothèques placées à la racine sont injectées globalement. Créez un dossier pour isoler des tweaks dédiés à une application spécifique."
                             : "Sélectionnez ce dossier dans les réglages d'une application pour lui injecter uniquement ces tweaks."
                     )
-                    .padding(.bottom, 82)
+                    .padding(.bottom, 16)
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
         }
         .navigationTitle(isRoot ? "Tweaks" : baseUrl.lastPathComponent)
         .toolbar {
