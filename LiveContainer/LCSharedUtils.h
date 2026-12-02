@@ -5,6 +5,15 @@
 + (NSString *)appGroupID;
 + (NSURL*) appGroupPath;
 + (NSString *)certificatePassword;
+/// Certificate data matching `certificatePassword` (host certificate first when nested).
++ (NSData *)certificateDataResolved;
+/// @{"data": NSData, "password": NSString} or nil.
++ (NSDictionary *)certificatePair;
+/// Saves the certificate into every store used by the signer (shared, app group suite, standard).
++ (void)storeCertificateData:(NSData *)data password:(NSString *)password NS_SWIFT_NAME(storeCertificate(data:password:));
++ (void)removeStoredCertificate;
+/// YES when signing uses the certificate provided by the host LiveContainer (nested mode).
++ (BOOL)isCertificateFromHost;
 + (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode;
 /// Relaunches this LiveContainer process into the guest stored in "selected" (no nested routing).
 + (BOOL)relaunchToGuestAppWithClassicMode:(NSUInteger)classicMode;

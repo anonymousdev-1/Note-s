@@ -574,9 +574,7 @@ struct LCSettingsView: View {
             return
         }
 
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(certificatePassword, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.storeCertificate(data: certificateData, password: certificatePassword)
         certificateDataFound = true
 
         UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
@@ -653,9 +651,7 @@ struct LCSettingsView: View {
         await UIApplication.shared.open(url)
     }
     func onSideStoreCertificateCallback(certificateData: Data, password: String) {
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.storeCertificate(data: certificateData, password: password)
         certificateDataFound = true
     }
     
@@ -664,9 +660,7 @@ struct LCSettingsView: View {
             return
         }
 
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.removeStoredCertificate()
         certificateDataFound = false
 
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")

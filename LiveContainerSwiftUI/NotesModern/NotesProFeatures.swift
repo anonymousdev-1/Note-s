@@ -8,6 +8,7 @@
 
 import Combine
 import Foundation
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -83,28 +84,27 @@ enum NotesHaptics {
     }
 }
 
-// MARK: - Home Screen Preferences
+// MARK: - Home Screen Preferences (Note's 2.2 — simple, iOS-like)
 
 enum NotesIconSizePreset: String, CaseIterable, Identifiable {
-    case compact
+    /// Big icons with names (default).
     case standard
+    /// iOS "Grandes" icons: even bigger, names hidden like on iPhone.
     case large
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .compact: return "Compacte"
         case .standard: return "Standard"
-        case .large: return "Grande"
+        case .large: return "Grandes"
         }
     }
 
-    var scale: CGFloat {
+    var subtitle: String {
         switch self {
-        case .compact: return 0.86
-        case .standard: return 1.0
-        case .large: return 1.16
+        case .standard: return "Grandes icônes avec leur nom"
+        case .large: return "Icônes encore plus grandes, sans nom (comme sur iPhone)"
         }
     }
 }
@@ -113,19 +113,17 @@ enum NotesIconSizePreset: String, CaseIterable, Identifiable {
 final class NotesHomePreferences: ObservableObject {
     static let shared = NotesHomePreferences()
 
-    private static let keyWidgets = NotesHomeKeys.widgets
-    private static let keyDock = NotesHomeKeys.dock
-    private static let keyLabels = NotesHomeKeys.labels
-    private static let keyIconSize = NotesHomeKeys.iconSize
+    private static let keyDock = "NotesHome22_ShowDock"
+    private static let keyLabels = "NotesHome22_ShowLabels"
+    private static let keyIconSize = "NotesHome22_IconSize"
     private static let keyHaptics = NotesHomeKeys.haptics
     private static let keyDockBundles = NotesHomeKeys.dockBundles
+    private static let keySearchPill = "NotesHome22_SearchPill"
 
-    @Published var showWidgets: Bool {
-        didSet { UserDefaults.standard.set(showWidgets, forKey: Self.keyWidgets) }
-    }
     @Published var showDock: Bool {
         didSet { UserDefaults.standard.set(showDock, forKey: Self.keyDock) }
     }
+    /// Only used with the Standard size (Grandes always hides names, like iOS).
     @Published var showLabels: Bool {
         didSet { UserDefaults.standard.set(showLabels, forKey: Self.keyLabels) }
     }
@@ -135,18 +133,26 @@ final class NotesHomePreferences: ObservableObject {
     @Published var hapticsEnabled: Bool {
         didSet { UserDefaults.standard.set(hapticsEnabled, forKey: Self.keyHaptics) }
     }
+    @Published var showSearchPill: Bool {
+        didSet { UserDefaults.standard.set(showSearchPill, forKey: Self.keySearchPill) }
+    }
     @Published private(set) var dockBundles: [String] {
         didSet { UserDefaults.standard.set(dockBundles, forKey: Self.keyDockBundles) }
     }
 
     private init() {
         let d = UserDefaults.standard
-        self.showWidgets = d.object(forKey: Self.keyWidgets) as? Bool ?? true
-        self.showDock = d.object(forKey: Self.keyDock) as? Bool ?? true
+        self.showDock = d.object(forKey: Self.keyDock) as? Bool ?? false
         self.showLabels = d.object(forKey: Self.keyLabels) as? Bool ?? true
         self.iconSize = NotesIconSizePreset(rawValue: d.string(forKey: Self.keyIconSize) ?? "") ?? .standard
         self.hapticsEnabled = d.object(forKey: Self.keyHaptics) as? Bool ?? true
+        self.showSearchPill = d.object(forKey: Self.keySearchPill) as? Bool ?? true
         self.dockBundles = d.stringArray(forKey: Self.keyDockBundles) ?? []
+    }
+
+    /// Names are visible only in Standard size and when the toggle is on.
+    var labelsVisible: Bool {
+        iconSize == .standard && showLabels
     }
 
     var maxDockItems: Int {
@@ -172,6 +178,7 @@ final class NotesHomePreferences: ObservableObject {
             dockBundles.remove(at: idx)
         } else if dockBundles.count < maxDockItems {
             dockBundles.append(key)
+            if !showDock { showDock = true }
         }
         NotesHaptics.selection()
     }
@@ -186,24 +193,16 @@ final class NotesHomePreferences: ObservableObject {
         return result
     }
 
-    func pruneDock(validApps: [LCAppModel]) {
-        let valid = Set(validApps.map { Self.dockKey(for: $0) })
-        let filtered = dockBundles.filter { valid.contains($0) }
-        if filtered.count != dockBundles.count {
-            dockBundles = filtered
-        }
-    }
-
     func resetToDefaults() {
-        showWidgets = true
-        showDock = true
+        showDock = false
         showLabels = true
         iconSize = .standard
         hapticsEnabled = true
+        showSearchPill = true
     }
 }
 
-// MARK: - Adaptive Grid Metrics (iPhone SE → iPad Pro 13")
+// MARK: - Adaptive Grid Metrics (detects the real available size: iPhone SE 1 → iPad Pro 13", portrait/landscape, Split View, Stage Manager)
 
 struct NotesHomeGridMetrics: Equatable {
     let columns: Int
@@ -211,54 +210,82 @@ struct NotesHomeGridMetrics: Equatable {
     let iconSize: CGFloat
     let horizontalPadding: CGFloat
     let rowSpacing: CGFloat
+    let columnSpacing: CGFloat
     let labelWidth: CGFloat
     let labelFontSize: CGFloat
-    let isRegularWidth: Bool
+    let showLabels: Bool
+    let isWide: Bool
 
     var perPage: Int { max(1, columns * rows) }
 
     var gridItems: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8), count: max(1, columns))
+        Array(repeating: GridItem(.flexible(), spacing: columnSpacing, alignment: .top), count: max(1, columns))
     }
 
-    @MainActor
-    static func make(size: CGSize, scale: CGFloat, showLabels: Bool) -> NotesHomeGridMetrics {
-        let width = max(size.width, 220)
-        let height = max(size.height, 200)
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        let isRegular = isPad && width >= 600
+    var cellHeight: CGFloat {
+        iconSize + (showLabels ? labelFontSize * 1.35 + 7 : 0)
+    }
 
-        let baseIcon: CGFloat
-        if isRegular {
-            baseIcon = width >= 1000 ? 80 : 74
-        } else if width < 350 {
-            baseIcon = 52
+    static func make(size: CGSize, preset: NotesIconSizePreset, showLabels: Bool) -> NotesHomeGridMetrics {
+        let width = max(size.width, 200)
+        let height = max(size.height, 160)
+        let isLandscape = width > height * 1.15
+        let isWide = width >= 600
+        let large = (preset == .large)
+        let labels = showLabels && !large
+
+        // Columns: iPhone 4 (portrait) like iOS; landscape / iPad get more.
+        var columns: Int
+        if !isWide {
+            columns = isLandscape ? (width >= 780 ? 7 : 6) : 4
+            if large && isLandscape { columns -= 1 }
+        } else if isLandscape {
+            columns = width >= 1180 ? 8 : (width >= 900 ? 7 : 6)
+            if large { columns -= 1 }
         } else {
-            baseIcon = 62
+            columns = width >= 900 ? 6 : 5
+            if large { columns -= 1 }
         }
-        let icon = min(max((baseIcon * scale).rounded(), 42), 100)
+        columns = max(3, columns)
 
-        let padding: CGFloat = isRegular ? 40 : (width < 350 ? 12 : 20)
-        let minCell = icon + (isRegular ? 44 : 20)
-        var columns = Int((width - padding * 2) / minCell)
-        columns = max(4, min(columns, isRegular ? 8 : 6))
+        let padding: CGFloat = isWide ? min(90, width * 0.065) : max(14, min(30, width * 0.058))
+        let usable = width - padding * 2
+        let cellWidth = usable / CGFloat(columns)
 
-        let labelHeight: CGFloat = showLabels ? 20 : 0
-        let cellHeight = icon + labelHeight + 6
-        let rowSpacing: CGFloat = isRegular ? 28 : (height < 480 ? 10 : 18)
-        var rows = Int((height + rowSpacing) / (cellHeight + rowSpacing))
-        rows = max(1, min(rows, 7))
+        let factor: CGFloat = large ? 0.90 : 0.78
+        let maxIcon: CGFloat = isWide ? (large ? 124 : 100) : (large ? 92 : 76)
+        var icon = min(cellWidth * factor, maxIcon)
 
-        let cellWidth = (width - padding * 2) / CGFloat(columns)
+        let labelFont: CGFloat = isWide ? 13.5 : (width < 350 ? 11 : 12)
+        let labelHeight: CGFloat = labels ? labelFont * 1.35 + 7 : 0
+        let minRowSpacing: CGFloat = isWide ? 22 : (height < 420 ? 10 : 16)
+
+        // Short screens (iPhone landscape, small split views): keep at least 2 rows visible.
+        let minRows = height < 360 ? 2 : 3
+        let maxIconForHeight = (height - CGFloat(minRows - 1) * minRowSpacing) / CGFloat(minRows) - labelHeight
+        if maxIconForHeight > 30 { icon = min(icon, maxIconForHeight) }
+        icon = max(36, icon.rounded())
+
+        let cellHeight = icon + labelHeight
+        var rows = Int((height + minRowSpacing) / (cellHeight + minRowSpacing))
+        rows = max(1, min(rows, isWide ? 6 : 7))
+
+        // Spread rows over the height like SpringBoard does (but never too airy).
+        let free = height - CGFloat(rows) * cellHeight
+        let spread = rows > 1 ? free / CGFloat(rows) : minRowSpacing
+        let rowSpacing = max(minRowSpacing, min(spread, isWide ? 56 : 34))
+
         return NotesHomeGridMetrics(
             columns: columns,
             rows: rows,
             iconSize: icon,
             horizontalPadding: padding,
             rowSpacing: rowSpacing,
-            labelWidth: max(icon + 8, cellWidth - 6),
-            labelFontSize: isRegular ? 13 : (width < 350 ? 10.5 : 11.5),
-            isRegularWidth: isRegular
+            columnSpacing: 6,
+            labelWidth: max(icon + 6, cellWidth - 4),
+            labelFontSize: labelFont,
+            showLabels: labels,
+            isWide: isWide
         )
     }
 }
@@ -284,143 +311,7 @@ struct NotesMiniAppIcon: View {
     }
 }
 
-// MARK: - Home Screen Widgets (Récents + Statut)
-
-struct NotesHomeWidgetsRow: View {
-    let recentApps: [LCAppModel]
-    let totalApps: Int
-    let hasCertificate: Bool
-    let darkModeIcon: Bool
-    let availableWidth: CGFloat
-    let onLaunch: (LCAppModel) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var isNarrow: Bool { availableWidth < 360 }
-    private var iconSize: CGFloat { availableWidth >= 700 ? 50 : (isNarrow ? 36 : 42) }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            recentsCard
-            if !isNarrow {
-                statusCard
-                    .frame(maxWidth: availableWidth >= 700 ? 300 : 150)
-            }
-        }
-    }
-
-    private var recentsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 5) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(NotesPalette.accent)
-                Text("RÉCENTS")
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .tracking(0.8)
-                    .foregroundColor(.secondary)
-                Spacer(minLength: 0)
-            }
-
-            if recentApps.isEmpty {
-                Text("Lancez une app : elle apparaîtra ici pour y revenir en un toucher.")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: isNarrow ? 10 : 14) {
-                    ForEach(recentApps, id: \.self) { app in
-                        Button {
-                            NotesHaptics.light()
-                            onLaunch(app)
-                        } label: {
-                            VStack(spacing: 4) {
-                                NotesMiniAppIcon(model: app, size: iconSize, darkModeIcon: darkModeIcon)
-                                Text(app.displayName)
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundColor(.primary)
-                                    .lineLimit(1)
-                                    .frame(width: iconSize + 10)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .notesGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.45), lineWidth: 0.6)
-        )
-    }
-
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(greeting.uppercased())
-                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                .tracking(0.8)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-
-            Text(Self.dayFormatter.string(from: Date()).capitalized)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-
-            HStack(spacing: 5) {
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(NotesPalette.accent)
-                Text("\(totalApps) app\(totalApps > 1 ? "s" : "")")
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(.secondary)
-            }
-
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(hasCertificate ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                Text(hasCertificate ? "Signature prête" : "Certificat requis")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .notesGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.45), lineWidth: 0.6)
-        )
-    }
-
-    private var greeting: String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<12: return "Bonjour"
-        case 12..<18: return "Bon après-midi"
-        case 18..<23: return "Bonsoir"
-        default: return "Bonne nuit"
-        }
-    }
-
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "fr_FR")
-        f.dateFormat = "EEEE d MMMM"
-        return f
-    }()
-}
-
-// MARK: - Favourites Dock
+// MARK: - Liquid Glass Dock (optional, off by default)
 
 struct NotesGlassDock: View {
     let apps: [LCAppModel]
@@ -432,14 +323,14 @@ struct NotesGlassDock: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: max(14, iconSize * 0.32)) {
+        HStack(spacing: max(16, iconSize * 0.36)) {
             ForEach(apps, id: \.self) { app in
                 Button {
-                    NotesHaptics.light()
+                    Task { @MainActor in NotesHaptics.light() }
                     onLaunch(app)
                 } label: {
                     NotesMiniAppIcon(model: app, size: iconSize, darkModeIcon: darkModeIcon)
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 5, x: 0, y: 3)
+                        .shadow(color: Color.black.opacity(0.22), radius: 6, x: 0, y: 3)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -456,20 +347,188 @@ struct NotesGlassDock: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .notesGlass(RoundedRectangle(cornerRadius: iconSize * 0.5 + 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .notesGlass(RoundedRectangle(cornerRadius: iconSize * 0.42 + 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: iconSize * 0.5 + 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.50), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: iconSize * 0.42 + 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.45), lineWidth: 0.6)
         )
+    }
+}
+
+// MARK: - Custom Wallpapers (one image for Light mode, one for Dark mode)
+
+enum NotesWallpaperSlot: String, CaseIterable, Identifiable {
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .light: return "Mode clair"
+        case .dark: return "Mode sombre"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.stars.fill"
+        }
+    }
+}
+
+@MainActor
+final class NotesWallpaperStore: ObservableObject {
+    static let shared = NotesWallpaperStore()
+
+    @Published private(set) var lightImage: UIImage?
+    @Published private(set) var darkImage: UIImage?
+    @Published var dimInDarkMode: Bool {
+        didSet { UserDefaults.standard.set(dimInDarkMode, forKey: "NotesWallpaper22_Dim") }
+    }
+    /// When only one image is set, use it for both appearances.
+    @Published var shareSingleImage: Bool {
+        didSet { UserDefaults.standard.set(shareSingleImage, forKey: "NotesWallpaper22_Share") }
+    }
+
+    private init() {
+        let d = UserDefaults.standard
+        dimInDarkMode = d.object(forKey: "NotesWallpaper22_Dim") as? Bool ?? true
+        shareSingleImage = d.object(forKey: "NotesWallpaper22_Share") as? Bool ?? true
+        lightImage = Self.load(.light)
+        darkImage = Self.load(.dark)
+    }
+
+    nonisolated static var folder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("NotesWallpapers", isDirectory: true)
+    }
+
+    nonisolated static func fileURL(_ slot: NotesWallpaperSlot) -> URL {
+        folder.appendingPathComponent("wallpaper_\(slot.rawValue).jpg")
+    }
+
+    nonisolated private static func load(_ slot: NotesWallpaperSlot) -> UIImage? {
+        guard let data = try? Data(contentsOf: fileURL(slot)) else { return nil }
+        return UIImage(data: data)
+    }
+
+    var hasAnyImage: Bool { lightImage != nil || darkImage != nil }
+
+    func image(for slot: NotesWallpaperSlot) -> UIImage? {
+        slot == .light ? lightImage : darkImage
+    }
+
+    /// Image to display for the current appearance (nil = use the gradient theme).
+    func displayImage(dark: Bool) -> UIImage? {
+        if dark {
+            return darkImage ?? (shareSingleImage ? lightImage : nil)
+        }
+        return lightImage ?? (shareSingleImage ? darkImage : nil)
+    }
+
+    /// True when the dark image is borrowed from the light slot (we dim it a bit more).
+    func isBorrowed(dark: Bool) -> Bool {
+        dark ? (darkImage == nil && lightImage != nil) : (lightImage == nil && darkImage != nil)
+    }
+
+    func set(_ image: UIImage, for slot: NotesWallpaperSlot) {
+        let prepared = Self.downscale(image, maxPixel: 2800)
+        do {
+            try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+            if let data = prepared.jpegData(compressionQuality: 0.9) {
+                try data.write(to: Self.fileURL(slot), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+        } catch {
+            NSLog("[Notes] wallpaper save failed: \(error)")
+        }
+        if slot == .light { lightImage = prepared } else { darkImage = prepared }
+        Task { @MainActor in NotesHaptics.success() }
+    }
+
+    func remove(_ slot: NotesWallpaperSlot) {
+        try? FileManager.default.removeItem(at: Self.fileURL(slot))
+        if slot == .light { lightImage = nil } else { darkImage = nil }
+    }
+
+    nonisolated private static func downscale(_ image: UIImage, maxPixel: CGFloat) -> UIImage {
+        let pxW = image.size.width * image.scale
+        let pxH = image.size.height * image.scale
+        let longest = max(pxW, pxH)
+        guard longest > maxPixel, longest > 0 else { return image }
+        let ratio = maxPixel / longest
+        let target = CGSize(width: floor(pxW * ratio), height: floor(pxH * ratio))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+}
+
+/// Photo picker without any permission prompt (PHPicker, iOS 14+).
+struct NotesWallpaperPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let onPick: (UIImage?) -> Void
+        init(onPick: @escaping (UIImage?) -> Void) { self.onPick = onPick }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else {
+                DispatchQueue.main.async { self.onPick(nil) }
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { object, _ in
+                let image = object as? UIImage
+                DispatchQueue.main.async { self.onPick(image) }
+            }
+        }
+    }
+}
+
+/// Full-bleed wallpaper image (fills any screen size without distortion).
+struct NotesWallpaperImageView: View {
+    let image: UIImage
+    var dim: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                .overlay(Color.black.opacity(dim))
+        }
+        .ignoresSafeArea()
     }
 }
 
 // MARK: - "Nouveautés" Sheet
 
 struct NotesWhatsNewView: View {
-    static let currentFeatureVersion = "2.1"
+    static let currentFeatureVersion = "2.2"
     private static let key = "NotesWhatsNew_SeenVersion"
 
     static var shouldPresent: Bool {
@@ -491,20 +550,18 @@ struct NotesWhatsNewView: View {
     }
 
     private let features: [Feature] = [
-        Feature(icon: "square.grid.3x3.fill", color: .orange, title: "Écran d'accueil adaptatif",
-                detail: "La grille s'ajuste automatiquement de l'iPhone SE à l'iPad Pro 13\", en portrait comme en paysage."),
-        Feature(icon: "dock.rectangle", color: .blue, title: "Dock de favoris",
-                detail: "Épinglez vos apps préférées dans un Dock en verre liquide (appui long › Ajouter au Dock)."),
-        Feature(icon: "clock.arrow.circlepath", color: .purple, title: "Widgets Récents & Statut",
-                detail: "Relancez vos dernières apps et voyez l'état de la signature d'un coup d'œil."),
-        Feature(icon: "arrow.down.app.fill", color: .green, title: "Mises à jour des Sources",
-                detail: "Note's compare vos apps aux dépôts et propose les nouvelles versions en un toucher."),
-        Feature(icon: "lock.shield.fill", color: .red, title: "Sécurité avancée",
-                detail: "Journal des tentatives, délai progressif, verrouillage à la capture et masquage pendant l'enregistrement d'écran."),
-        Feature(icon: "shippingbox.and.arrow.backward.fill", color: .teal, title: "Apps LiveContainer imbriquées",
-                detail: "Les apps basées sur LiveContainer (comme Calculatrice) peuvent lancer leurs propres apps via Note's."),
-        Feature(icon: "sparkles", color: .pink, title: "Nettoyage & stockage",
-                detail: "Visualisez l'espace occupé et libérez les fichiers temporaires en un geste.")
+        Feature(icon: "sparkles", color: .orange, title: "Nouvel écran d'accueil",
+                detail: "Plus simple et plus épuré, avec des boutons en verre liquide façon iOS 27."),
+        Feature(icon: "photo.on.rectangle.angled", color: .indigo, title: "Fonds d'écran personnalisés",
+                detail: "N'importe quelle image de vos photos, une pour le mode clair et une pour le mode sombre."),
+        Feature(icon: "app.fill", color: .pink, title: "Icônes plus grandes",
+                detail: "Icônes agrandies par défaut, et option « Grandes » sans nom comme sur iPhone."),
+        Feature(icon: "rectangle.3.group.fill", color: .blue, title: "S'adapte à tous les écrans",
+                detail: "La grille détecte la taille réelle de l'écran : iPhone SE à iPad Pro 13\", paysage, Split View."),
+        Feature(icon: "globe", color: .green, title: "Toutes les langues",
+                detail: "L'interface est traduite dans les principales langues, choisissable dans Réglages."),
+        Feature(icon: "signature", color: .teal, title: "Signature fiable",
+                detail: "Le certificat est partagé correctement avec les apps imbriquées comme Calculatrice.")
     ]
 
     var body: some View {
@@ -528,9 +585,9 @@ struct NotesWhatsNewView: View {
                                 .frame(width: 42, height: 42)
                                 .background(feature.color, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(feature.title)
+                                Text(feature.title.loc)
                                     .font(.system(size: 16, weight: .semibold))
-                                Text(feature.detail)
+                                Text(feature.detail.loc)
                                     .font(.system(size: 14))
                                     .foregroundColor(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -677,7 +734,7 @@ struct NotesAdvancedSecurityView: View {
                 .foregroundColor(.white)
                 .frame(width: 29, height: 29)
                 .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text(title)
+            Text(title.loc)
                 .font(.system(size: 16))
                 .foregroundColor(.primary)
         }
@@ -688,38 +745,117 @@ struct NotesAdvancedSecurityView: View {
 
 struct NotesHomeCustomizationView: View {
     @ObservedObject private var prefs = NotesHomePreferences.shared
+    @ObservedObject private var wallpapers = NotesWallpaperStore.shared
+    @ObservedObject private var security = NotesSecurityManager.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var pickingSlot: NotesWallpaperSlot? = nil
 
     var body: some View {
         List {
+            // Live preview of both appearances
             Section {
-                GeometryReader { geo in
-                    homePreview(width: geo.size.width)
+                HStack(spacing: 14) {
+                    ForEach(NotesWallpaperSlot.allCases) { slot in
+                        wallpaperPreview(slot)
+                    }
                 }
-                .frame(height: 150)
-                .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                .padding(.vertical, 6)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+            } header: {
+                Text("Fond d'écran")
+            } footer: {
+                Text("Choisissez n'importe quelle image de votre photothèque, une pour le mode clair et une pour le mode sombre. Aucune autorisation d'accès aux photos n'est demandée.")
             }
 
             Section {
-                Picker(selection: $prefs.iconSize) {
-                    ForEach(NotesIconSizePreset.allCases) { preset in
-                        Text(preset.title).tag(preset)
+                ForEach(NotesWallpaperSlot.allCases) { slot in
+                    Button {
+                        pickingSlot = slot
+                    } label: {
+                        rowLabel(icon: slot.icon, color: slot == .light ? .orange : .indigo,
+                                 title: wallpapers.image(for: slot) == nil
+                                    ? (slot == .light ? "Choisir l'image du mode clair" : "Choisir l'image du mode sombre")
+                                    : (slot == .light ? "Changer l'image du mode clair" : "Changer l'image du mode sombre"))
+                    }
+                    if wallpapers.image(for: slot) != nil {
+                        Button(role: .destructive) {
+                            withAnimation { wallpapers.remove(slot) }
+                        } label: {
+                            rowLabel(icon: "trash.fill", color: .red, title: slot == .light ? "Retirer l'image du mode clair" : "Retirer l'image du mode sombre")
+                        }
+                    }
+                }
+
+                Toggle(isOn: $wallpapers.shareSingleImage) {
+                    rowLabel(icon: "circle.lefthalf.filled", color: .gray, title: "Même image si une seule est choisie")
+                }
+                .tint(NotesPalette.accent)
+
+                Toggle(isOn: $wallpapers.dimInDarkMode) {
+                    rowLabel(icon: "moon.fill", color: .purple, title: "Assombrir en mode sombre")
+                }
+                .tint(NotesPalette.accent)
+
+                Picker(selection: $security.wallpaperTheme) {
+                    ForEach(NotesWallpaperTheme.allCases) { theme in
+                        Text(theme.title.loc).tag(theme)
                     }
                 } label: {
-                    rowLabel(icon: "app.fill", color: .orange, title: "Taille des icônes")
+                    rowLabel(icon: "paintpalette.fill", color: .pink, title: "Dégradé (sans image)")
+                }
+            }
+
+            Section {
+                ForEach(NotesIconSizePreset.allCases) { preset in
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            prefs.iconSize = preset
+                        }
+                        Task { @MainActor in NotesHaptics.selection() }
+                    } label: {
+                        HStack(spacing: 14) {
+                            iconSizeSample(preset)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(LocalizedStringKey(preset.title))
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                Text(LocalizedStringKey(preset.subtitle))
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            if prefs.iconSize == preset {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 21))
+                                    .foregroundColor(NotesPalette.accent)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
 
-                Toggle(isOn: $prefs.showLabels) {
-                    rowLabel(icon: "textformat", color: .gray, title: "Noms sous les icônes")
+                if prefs.iconSize == .standard {
+                    Toggle(isOn: $prefs.showLabels) {
+                        rowLabel(icon: "textformat", color: .gray, title: "Noms sous les icônes")
+                    }
+                    .tint(NotesPalette.accent)
                 }
-                .tint(NotesPalette.accent)
+            } header: {
+                Text("Icônes")
+            } footer: {
+                Text("« Grandes » agrandit encore les icônes et masque leur nom, comme l'option Grandes icônes de l'iPhone. La grille s'adapte automatiquement à la taille de l'écran (iPhone, iPad, paysage, Split View).")
+            }
 
-                Toggle(isOn: $prefs.showWidgets) {
-                    rowLabel(icon: "rectangle.3.group.fill", color: .purple, title: "Widgets Récents & Statut")
-                }
-                .tint(NotesPalette.accent)
-
+            Section {
                 Toggle(isOn: $prefs.showDock) {
                     rowLabel(icon: "dock.rectangle", color: .blue, title: "Dock de favoris")
+                }
+                .tint(NotesPalette.accent)
+
+                Toggle(isOn: $prefs.showSearchPill) {
+                    rowLabel(icon: "magnifyingglass", color: .teal, title: "Bouton Rechercher")
                 }
                 .tint(NotesPalette.accent)
 
@@ -730,7 +866,7 @@ struct NotesHomeCustomizationView: View {
             } header: {
                 Text("Écran d'accueil")
             } footer: {
-                Text("Ajoutez une app au Dock par un appui long sur son icône › « Ajouter au Dock » (jusqu'à \(prefs.maxDockItems) apps).")
+                Text("Ajoutez une app au Dock par un appui long sur son icône › « Ajouter au Dock ».")
             }
 
             Section {
@@ -744,50 +880,77 @@ struct NotesHomeCustomizationView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Écran d'accueil")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $pickingSlot) { slot in
+            NotesWallpaperPicker { image in
+                if let image {
+                    wallpapers.set(image, for: slot)
+                }
+                pickingSlot = nil
+            }
+            .ignoresSafeArea()
+        }
     }
 
-    private func homePreview(width: CGFloat) -> some View {
-        let metrics = NotesHomeGridMetrics.make(
-            size: CGSize(width: UIScreen.main.bounds.width, height: 400),
-            scale: prefs.iconSize.scale,
-            showLabels: prefs.showLabels
-        )
-        let cols = metrics.columns
-        let spacing: CGFloat = 8
-        let tile = max(18, min(40, (width - 40 - CGFloat(cols - 1) * spacing) / CGFloat(cols) * prefs.iconSize.scale * 0.8))
-        return ZStack {
-            NotesAmbientWallpaper()
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            VStack(spacing: 10) {
-                if prefs.showWidgets {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(height: 22)
-                        .padding(.horizontal, 16)
+    private func wallpaperPreview(_ slot: NotesWallpaperSlot) -> some View {
+        let dark = (slot == .dark)
+        let image = wallpapers.displayImage(dark: dark)
+        return VStack(spacing: 8) {
+            ZStack {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .overlay(Color.black.opacity(dark && wallpapers.dimInDarkMode ? 0.28 : 0))
+                } else {
+                    NotesAmbientWallpaper()
+                        .environment(\.colorScheme, dark ? .dark : .light)
                 }
-                HStack(spacing: spacing) {
-                    ForEach(0..<cols, id: \.self) { idx in
-                        VStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: tile * 0.23, style: .continuous)
-                                .fill(idx == 0 ? NotesPalette.accent : Color.primary.opacity(0.22))
-                                .frame(width: tile, height: tile)
-                            if prefs.showLabels {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.25))
-                                    .frame(width: tile * 0.8, height: 3)
+                // Mini grid preview
+                VStack(spacing: 7) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        HStack(spacing: 7) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: prefs.iconSize == .large ? 5 : 4, style: .continuous)
+                                    .fill(Color.white.opacity(0.85))
+                                    .frame(width: prefs.iconSize == .large ? 17 : 14, height: prefs.iconSize == .large ? 17 : 14)
+                                    .shadow(color: .black.opacity(0.2), radius: 1, x: 0, y: 1)
                             }
                         }
                     }
-                }
-                Spacer(minLength: 0)
-                if prefs.showDock {
+                    Spacer(minLength: 0)
                     Capsule()
-                        .fill(Color.primary.opacity(0.12))
-                        .frame(width: min(width * 0.6, 220), height: 20)
+                        .fill(Color.white.opacity(0.35))
+                        .frame(width: 44, height: 9)
                 }
+                .padding(.top, 22)
+                .padding(.bottom, 10)
             }
-            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .aspectRatio(0.52, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+            .onTapGesture { pickingSlot = slot }
+
+            Label(LocalizedStringKey(slot.title), systemImage: slot.icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.secondary)
         }
+    }
+
+    private func iconSizeSample(_ preset: NotesIconSizePreset) -> some View {
+        let side: CGFloat = preset == .large ? 40 : 32
+        return RoundedRectangle(cornerRadius: side * 0.234, style: .continuous)
+            .fill(NotesPalette.accentGradient)
+            .frame(width: side, height: side)
+            .overlay(
+                Image(systemName: "app.fill")
+                    .font(.system(size: side * 0.42, weight: .semibold))
+                    .foregroundColor(.white)
+            )
+            .frame(width: 44)
     }
 
     private func rowLabel(icon: String, color: Color, title: String) -> some View {
@@ -797,7 +960,7 @@ struct NotesHomeCustomizationView: View {
                 .foregroundColor(.white)
                 .frame(width: 29, height: 29)
                 .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text(title)
+            Text(LocalizedStringKey(title))
                 .font(.system(size: 16))
                 .foregroundColor(.primary)
         }
@@ -839,7 +1002,7 @@ struct NotesStorageCleanerView: View {
                                 .foregroundColor(.white)
                                 .frame(width: 29, height: 29)
                                 .background(bucket.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            Text(bucket.title)
+                            Text(bucket.title.loc)
                             Spacer()
                             if let bytes = bucket.bytes {
                                 Text(Self.format(bytes))

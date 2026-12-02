@@ -22,6 +22,8 @@ static LCHostLaunchNestedAppFn LCFindHostNestedLauncher(void) {
     return (LCHostLaunchNestedAppFn)dlsym(RTLD_DEFAULT, "LCHostLaunchNestedApp");
 }
 
+CFTypeRef LCHostCopySharedDefaultsValue(const char *key);
+
 NSString* FBSOpenApplicationOptionKeyActivateAsClassic = @"__ActivateAsClassic";
 NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 
@@ -136,9 +138,96 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return appGroupPath;
 }
 
+// MARK: Certificate store (v2.2 / 1.2): one consistent resolution for data + password.
+// Order: host LiveContainer (when nested) -> shared app-group defaults -> app-group suite -> standard.
+// Data and password are always taken from the SAME store so ZSign never gets a mismatched pair.
++ (NSArray<NSUserDefaults *> *)cv_certificateStores {
+    NSMutableArray<NSUserDefaults *> *stores = [NSMutableArray new];
+    @try {
+        NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+        if (shared) [stores addObject:shared];
+        NSString *groupID = [self appGroupID];
+        if (groupID.length && ![groupID isEqualToString:@"Unknown"]) {
+            NSUserDefaults *suite = [[NSUserDefaults alloc] initWithSuiteName:groupID];
+            if (suite) [stores addObject:suite];
+        }
+    } @catch (NSException *e) {}
+    [stores addObject:NSUserDefaults.standardUserDefaults];
+    return stores;
+}
+
++ (NSDictionary *)cv_hostCertificatePair {
+    if (!LCIsRunningAsNestedGuest()) return nil;
+    CFTypeRef (*hostCopy)(const char *) = (CFTypeRef (*)(const char *))dlsym(RTLD_DEFAULT, "LCHostCopySharedDefaultsValue");
+    if (!hostCopy || hostCopy == LCHostCopySharedDefaultsValue) return nil;
+    CFTypeRef d = hostCopy("LCCertificateData");
+    CFTypeRef p = hostCopy("LCCertificatePassword");
+    id data = d ? CFBridgingRelease(d) : nil;
+    id pass = p ? CFBridgingRelease(p) : nil;
+    if ([data isKindOfClass:NSData.class] && [(NSData *)data length] > 0 && [pass isKindOfClass:NSString.class]) {
+        return @{@"data": data, @"password": pass};
+    }
+    return nil;
+}
+
++ (NSDictionary *)certificatePair {
+    NSDictionary *host = [self cv_hostCertificatePair];
+    if (host) return host;
+    for (NSUserDefaults *nud in [self cv_certificateStores]) {
+        id data = [nud objectForKey:@"LCCertificateData"];
+        id pass = [nud objectForKey:@"LCCertificatePassword"];
+        if ([data isKindOfClass:NSData.class] && [(NSData *)data length] > 0 && [pass isKindOfClass:NSString.class]) {
+            return @{@"data": data, @"password": pass};
+        }
+    }
+    return nil;
+}
+
++ (NSData *)certificateDataResolved {
+    NSDictionary *pair = [self certificatePair];
+    if (pair) return pair[@"data"];
+    for (NSUserDefaults *nud in [self cv_certificateStores]) {
+        id data = [nud objectForKey:@"LCCertificateData"];
+        if ([data isKindOfClass:NSData.class] && [(NSData *)data length] > 0) return data;
+    }
+    return nil;
+}
+
 + (NSString *)certificatePassword {
-    NSUserDefaults* nud = NSUserDefaults.lcSharedDefaults ?: NSUserDefaults.standardUserDefaults;
-    return [nud objectForKey:@"LCCertificatePassword"];
+    NSDictionary *pair = [self certificatePair];
+    if (pair) return pair[@"password"];
+    for (NSUserDefaults *nud in [self cv_certificateStores]) {
+        id pass = [nud objectForKey:@"LCCertificatePassword"];
+        if ([pass isKindOfClass:NSString.class]) return pass;
+    }
+    return nil;
+}
+
++ (void)storeCertificateData:(NSData *)data password:(NSString *)password {
+    if (!data.length) return;
+    NSString *pwd = password ?: @"";
+    NSDate *now = [NSDate date];
+    for (NSUserDefaults *nud in [self cv_certificateStores]) {
+        [nud setObject:data forKey:@"LCCertificateData"];
+        [nud setObject:pwd forKey:@"LCCertificatePassword"];
+        [nud setObject:now forKey:@"LCCertificateUpdateDate"];
+    }
+    NSString *groupID = [self appGroupID];
+    if (groupID.length && ![groupID isEqualToString:@"Unknown"]) {
+        [NSUserDefaults.standardUserDefaults setObject:groupID forKey:@"LCAppGroupID"];
+    }
+}
+
++ (void)removeStoredCertificate {
+    for (NSUserDefaults *nud in [self cv_certificateStores]) {
+        [nud removeObjectForKey:@"LCCertificateData"];
+        [nud removeObjectForKey:@"LCCertificatePassword"];
+        [nud removeObjectForKey:@"LCCertificateUpdateDate"];
+    }
+}
+
++ (BOOL)isCertificateFromHost {
+    return [self cv_hostCertificatePair] != nil;
 }
 
 + (BOOL)isNestedGuest {

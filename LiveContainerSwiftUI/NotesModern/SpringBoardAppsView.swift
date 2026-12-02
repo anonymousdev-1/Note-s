@@ -17,6 +17,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     @EnvironmentObject var downloadHelper: DownloadHelper
     @ObservedObject private var security = NotesSecurityManager.shared
     @ObservedObject private var homePrefs = NotesHomePreferences.shared
+    @ObservedObject private var wallpapers = NotesWallpaperStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
@@ -105,29 +106,20 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
         }
     }
 
-    private var recentApps: [LCAppModel] {
-        let all = visibleApps.filter { $0.appInfo.lastLaunched != nil }
-        let sorted = all.sorted { lhs, rhs in
-            (lhs.appInfo.lastLaunched ?? Date.distantPast) > (rhs.appInfo.lastLaunched ?? Date.distantPast)
-        }
-        let limit = UIDevice.current.userInterfaceIdiom == .pad ? 6 : 4
-        return Array(sorted.prefix(limit))
-    }
-
     private var hasCertificate: Bool {
         LCSharedUtils.certificatePassword() != nil
     }
 
     var body: some View {
         ZStack {
-            NotesAmbientWallpaper()
+            NotesAmbientWallpaper(allowImage: true)
 
             // Top-to-bottom SpringBoard Layout
             VStack(spacing: 0) {
                 topGlassHeaderBar
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
 
                 if installProgressVisible {
                     dynamicIslandInstallBanner
@@ -206,7 +198,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                 UIPasteboard.general.string = errorInfo
             }
         } message: {
-            Text(errorInfo)
+            Text(errorInfo.loc)
         }
         .alert("Application existante", isPresented: $installReplaceAlert.show) {
             ForEach(installOptions, id: \.self) { opt in
@@ -327,41 +319,28 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
         }
     }
 
-    // MARK: - Adaptive Home Content (widgets, paged grid, Dock)
+    // MARK: - Adaptive Home Content (paged grid sized from the REAL available space, optional Dock)
+
+    /// Labels in white over photos / dark mode, like SpringBoard.
+    private var lightLabels: Bool {
+        colorScheme == .dark || wallpapers.displayImage(dark: colorScheme == .dark) != nil
+    }
 
     @ViewBuilder
     private func adaptiveHomeContent(in size: CGSize) -> some View {
         let docked = dockApps
-        let showWidgets = homePrefs.showWidgets && !isSearching && size.height > 420
-        let widgetsHeight: CGFloat = showWidgets ? 116 : 0
-        let dockIconSize: CGFloat = min(max(size.width / 7.2, 46), UIDevice.current.userInterfaceIdiom == .pad ? 70 : 60)
-        let dockHeight: CGFloat = docked.isEmpty ? 0 : dockIconSize + 36
-        let bottomBarHeight: CGFloat = isSearching ? 0 : 42
-        let gridHeight = max(110, size.height - widgetsHeight - dockHeight - bottomBarHeight - 16)
+        let isWide = size.width >= 600
+        let dockIconSize: CGFloat = min(max(size.width / 6.4, 50), isWide ? 84 : 68)
+        let dockHeight: CGFloat = docked.isEmpty ? 0 : dockIconSize + 28 + 10
+        let bottomBarHeight: CGFloat = isSearching ? 0 : 44
+        let gridHeight = max(120, size.height - dockHeight - bottomBarHeight - 12)
         let metrics = NotesHomeGridMetrics.make(
             size: CGSize(width: size.width, height: gridHeight),
-            scale: homePrefs.iconSize.scale,
-            showLabels: homePrefs.showLabels
+            preset: homePrefs.iconSize,
+            showLabels: homePrefs.labelsVisible
         )
 
         VStack(spacing: 0) {
-            if showWidgets {
-                NotesHomeWidgetsRow(
-                    recentApps: recentApps,
-                    totalApps: visibleApps.count,
-                    hasCertificate: hasCertificate,
-                    darkModeIcon: darkModeIcon,
-                    availableWidth: size.width - metrics.horizontalPadding * 2,
-                    onLaunch: { app in
-                        Task { await launchAppModel(app, multitask: nil) }
-                    }
-                )
-                .padding(.horizontal, metrics.horizontalPadding)
-                .padding(.top, 2)
-                .padding(.bottom, 10)
-                .transition(.opacity)
-            }
-
             if isSearching {
                 ScrollView(showsIndicators: false) {
                     LazyVGrid(columns: metrics.gridItems, spacing: metrics.rowSpacing) {
@@ -370,7 +349,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                         }
                     }
                     .padding(.horizontal, metrics.horizontalPadding)
-                    .padding(.top, 10)
+                    .padding(.top, 12)
                     .padding(.bottom, 120)
                 }
             } else {
@@ -384,10 +363,12 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                                 }
                             }
                             .padding(.horizontal, metrics.horizontalPadding)
-                            .padding(.top, 8)
+                            .padding(.top, 10)
 
                             Spacer(minLength: 0)
                         }
+                        .frame(maxWidth: isWide ? 1200 : .infinity)
+                        .frame(maxWidth: .infinity)
                         .tag(pageIdx)
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -400,6 +381,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(height: gridHeight + 10)
                 .onAppear {
                     lastPerPage = metrics.perPage
                     clampCurrentPage()
@@ -409,10 +391,11 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                     clampCurrentPage()
                 }
 
-                // iOS 26 Spotlight "Rechercher" Pill / Page Dots right above the Dock & Liquid Glass Tab Bar
+                Spacer(minLength: 0)
+
                 bottomPageAndSpotlightCapsule(pageCount: pages.count)
-                    .frame(height: bottomBarHeight - 10)
-                    .padding(.bottom, docked.isEmpty ? 14 : 8)
+                    .frame(height: bottomBarHeight - 8)
+                    .padding(.bottom, docked.isEmpty ? 10 : 8)
 
                 if !docked.isEmpty {
                     NotesGlassDock(
@@ -428,8 +411,9 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                             }
                         }
                     )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    .frame(maxWidth: isWide ? 760 : .infinity)
+                    .padding(.horizontal, isWide ? 40 : 10)
+                    .padding(.bottom, 10)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -440,192 +424,162 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
 
     private var topGlassHeaderBar: some View {
         HStack(spacing: 10) {
-            // Left: Quick Stealth Lock / Local Notes Pill + Zoomed Brand Icon + JIT-Less Status Dot
+            // Quick privacy lock (opens the Notes decoy instantly)
             Button {
                 security.lockNow(openDecoyDirectly: true)
             } label: {
-                HStack(spacing: 8) {
-                    Image("NotesBrandIcon")
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                        .scaleEffect(1.08)
-                        .frame(width: 22, height: 22)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                    Text("Note's")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                        .fixedSize()
-
-                    Image(systemName: security.isPasscodeEnabled ? "lock.fill" : "note.text")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
-
-                    Circle()
-                        .fill(hasCertificate ? Color.green : Color.orange)
-                        .frame(width: 6.5, height: 6.5)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
-                )
+                Image(systemName: security.isPasscodeEnabled ? "lock.fill" : "note.text")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .frame(width: 42, height: 42)
+                    .notesGlass(Circle(), interactive: true)
+                    .overlay(alignment: .topTrailing) {
+                        Circle()
+                            .fill(hasCertificate ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                            .offset(x: -3, y: 3)
+                    }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Verrouiller"))
 
             Spacer()
 
             if isJiggling {
                 Button {
-                    let impact = UIImpactFeedbackGenerator(style: .light)
-                    impact.impactOccurred()
+                    Task { @MainActor in NotesHaptics.light() }
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
                         isJiggling = false
                     }
                 } label: {
                     Text("OK")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundColor(.primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7.5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(
-                            Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8)
-                        )
+                        .padding(.horizontal, 20)
+                        .frame(height: 42)
+                        .notesGlass(Capsule(), interactive: true)
                 }
+                .buttonStyle(.plain)
             } else {
-                // Open URL / Guest URL Scheme Button
-                Button {
-                    Task { await onOpenWebViewTapped() }
-                } label: {
-                    Image(systemName: "safari")
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55), lineWidth: 0.7))
-                }
-
-                // Sort & Hidden Apps Menu
-                Menu {
-                    Section("Trier l'écran d'accueil") {
-                        Picker("Tri", selection: $sharedAppSortManager.appSortType) {
-                            ForEach(AppSortType.allCases, id: \.self) { sortType in
-                                Label(sortType.displayName, systemImage: sortType.systemImage)
-                                    .tag(sortType)
-                            }
-                        }
-                        if sharedAppSortManager.appSortType == .custom {
+                HStack(spacing: 0) {
+                    if sharedModel.multiLCStatus != 2 {
+                        Menu {
                             Button {
-                                customSortSheetPresent = true
+                                choosingIPA = true
                             } label: {
-                                Label("Ordre personnalisé…", systemImage: "arrow.up.arrow.down")
+                                Label("Importer un fichier .ipa / .tipa", systemImage: "doc.badge.plus")
                             }
-                        }
-                    }
-
-                    Section {
-                        if !visibleApps.isEmpty {
                             Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                                    isJiggling = true
+                                Task { await startInstallFromUrl() }
+                            } label: {
+                                Label("Installer via URL directe", systemImage: "link.badge.plus")
+                            }
+                            Button {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                    sharedModel.selectedTab = .sources
                                 }
                             } label: {
-                                Label("Modifier l'écran d'accueil", systemImage: "apps.iphone")
+                                Label("Parcourir les Sources", systemImage: "sparkles.rectangle.stack")
                             }
-                        }
-
-                        Button {
-                            Task {
-                                if sharedModel.isHiddenAppUnlocked {
-                                    sharedModel.isHiddenAppUnlocked = false
-                                } else {
-                                    _ = try? await LCUtils.authenticateUser()
+                            if UserDefaults.sideStoreExist() {
+                                Divider()
+                                Button {
+                                    LCUtils.openSideStore(delegate: self)
+                                } label: {
+                                    Label("Ouvrir SideStore intégré", systemImage: "arrow.up.forward.app")
                                 }
                             }
                         } label: {
-                            Label(
-                                sharedModel.isHiddenAppUnlocked ? "Re-masquer les apps secrètes" : "Afficher les apps masquées",
-                                systemImage: sharedModel.isHiddenAppUnlocked ? "eye.slash" : "eye"
-                            )
-                        }
-
-                        if security.isPasscodeEnabled {
-                            Button {
-                                security.lockNow(openDecoyDirectly: false)
-                            } label: {
-                                Label("Verrouiller sur le clavier", systemImage: "lock.circle")
-                            }
-                        } else {
-                            Button {
-                                security.openLocalNotesScratchpad()
-                            } label: {
-                                Label("Ouvrir le bloc-notes local", systemImage: "note.text")
-                            }
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.primary)
+                                .frame(width: 46, height: 42)
+                                .contentShape(Rectangle())
                         }
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55), lineWidth: 0.7))
-                }
 
-                // "+" Add IPA / URL / Sources Menu
-                if sharedModel.multiLCStatus != 2 {
                     Menu {
-                        Button {
-                            choosingIPA = true
-                        } label: {
-                            Label("Importer un fichier .ipa / .tipa", systemImage: "doc.badge.plus")
-                        }
-
-                        Button {
-                            Task { await startInstallFromUrl() }
-                        } label: {
-                            Label("Installer via URL directe", systemImage: "link.badge.plus")
-                        }
-
-                        Button {
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                sharedModel.selectedTab = .sources
+                        Section {
+                            Picker("Tri", selection: $sharedAppSortManager.appSortType) {
+                                ForEach(AppSortType.allCases, id: \.self) { sortType in
+                                    Label(sortType.displayName, systemImage: sortType.systemImage)
+                                        .tag(sortType)
+                                }
                             }
-                        } label: {
-                            Label("Parcourir les Sources", systemImage: "sparkles.rectangle.stack")
+                            if sharedAppSortManager.appSortType == .custom {
+                                Button {
+                                    customSortSheetPresent = true
+                                } label: {
+                                    Label("Ordre personnalisé…", systemImage: "arrow.up.arrow.down")
+                                }
+                            }
                         }
 
-                        if UserDefaults.sideStoreExist() {
-                            Divider()
+                        Section {
+                            if !visibleApps.isEmpty {
+                                Button {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                                        isJiggling = true
+                                    }
+                                } label: {
+                                    Label("Modifier l'écran d'accueil", systemImage: "apps.iphone")
+                                }
+                            }
                             Button {
-                                LCUtils.openSideStore(delegate: self)
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                    isSearching = true
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                    searchFieldFocused = true
+                                }
                             } label: {
-                                Label("Ouvrir SideStore intégré", systemImage: "arrow.up.forward.app")
+                                Label("Rechercher", systemImage: "magnifyingglass")
+                            }
+                            Button {
+                                Task { await onOpenWebViewTapped() }
+                            } label: {
+                                Label("Ouvrir un lien ou schéma d'app", systemImage: "safari")
+                            }
+                        }
+
+                        Section {
+                            Button {
+                                Task {
+                                    if sharedModel.isHiddenAppUnlocked {
+                                        sharedModel.isHiddenAppUnlocked = false
+                                    } else {
+                                        _ = try? await LCUtils.authenticateUser()
+                                    }
+                                }
+                            } label: {
+                                Label(
+                                    sharedModel.isHiddenAppUnlocked ? "Re-masquer les apps secrètes" : "Afficher les apps masquées",
+                                    systemImage: sharedModel.isHiddenAppUnlocked ? "eye.slash" : "eye"
+                                )
+                            }
+                            if security.isPasscodeEnabled {
+                                Button {
+                                    security.lockNow(openDecoyDirectly: false)
+                                } label: {
+                                    Label("Verrouiller sur le clavier", systemImage: "lock.circle")
+                                }
+                            } else {
+                                Button {
+                                    security.openLocalNotesScratchpad()
+                                } label: {
+                                    Label("Ouvrir le bloc-notes local", systemImage: "note.text")
+                                }
                             }
                         }
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 1.0, green: 0.64, blue: 0.12),
-                                        Color(red: 0.96, green: 0.45, blue: 0.02)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                in: Circle()
-                            )
-                            .shadow(color: Color.orange.opacity(0.35), radius: 6, x: 0, y: 3)
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(.primary)
+                            .frame(width: 46, height: 42)
+                            .contentShape(Rectangle())
                     }
                 }
+                .notesGlass(Capsule(), interactive: true)
             }
         }
     }
@@ -638,7 +592,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(installStatusText)
+                    Text(installStatusText.loc)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundColor(.primary)
                     Spacer()
@@ -661,61 +615,54 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     }
 
     private var spotlightSearchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(.secondary)
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.secondary)
 
-            TextField("Rechercher une application…", text: $searchQuery)
-                .focused($searchFieldFocused)
-                .font(.system(size: 15.5))
-                .submitLabel(.search)
+                TextField("Rechercher une application…", text: $searchQuery)
+                    .focused($searchFieldFocused)
+                    .font(.system(size: 16))
+                    .submitLabel(.search)
 
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.secondary)
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
+            .padding(.horizontal, 16)
+            .frame(height: 46)
+            .notesGlass(Capsule())
 
-            Button("Fermer") {
+            Button {
                 searchQuery = ""
                 searchFieldFocused = false
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
                     isSearching = false
                 }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .frame(width: 46, height: 46)
+                    .notesGlass(Circle(), interactive: true)
             }
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundColor(Color(red: 0.96, green: 0.52, blue: 0.04))
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Fermer"))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
+        .frame(maxWidth: 680)
     }
 
+    @ViewBuilder
     private func bottomPageAndSpotlightCapsule(pageCount: Int) -> some View {
-        HStack(spacing: 12) {
-            if pageCount > 1 {
-                HStack(spacing: 6) {
-                    ForEach(0..<pageCount, id: \.self) { idx in
-                        Circle()
-                            .fill(idx == currentPage ? Color.primary : Color.primary.opacity(0.28))
-                            .frame(width: idx == currentPage ? 7 : 6, height: idx == currentPage ? 7 : 6)
-                            .animation(.easeInOut(duration: 0.2), value: currentPage)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: Capsule())
-            }
-
-            // Authentic iOS Home Screen "Rechercher" Pill
+        if pageCount > 1 || homePrefs.showSearchPill {
             Button {
-                let impact = UIImpactFeedbackGenerator(style: .soft)
-                impact.impactOccurred()
+                Task { @MainActor in NotesHaptics.light() }
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
                     isSearching = true
                 }
@@ -723,21 +670,29 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                     searchFieldFocused = true
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("Rechercher")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                HStack(spacing: 7) {
+                    if pageCount > 1 {
+                        ForEach(0..<pageCount, id: \.self) { idx in
+                            Circle()
+                                .fill(idx == currentPage ? Color.white : Color.white.opacity(0.42))
+                                .frame(width: 7, height: 7)
+                                .animation(.easeInOut(duration: 0.2), value: currentPage)
+                        }
+                    } else {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Rechercher")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    }
                 }
-                .foregroundColor(.primary.opacity(0.80))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.55), lineWidth: 0.6)
-                )
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 30)
+                .background(Capsule().fill(Color.black.opacity(lightLabels ? 0.10 : 0.22)))
+                .notesGlass(Capsule(), interactive: true)
+                .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -865,7 +820,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
             Image(systemName: icon)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(Color(red: 0.98, green: 0.54, blue: 0.05))
-            Text(text)
+            Text(text.loc)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
@@ -885,7 +840,8 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
             iconSize: metrics.iconSize,
             labelWidth: metrics.labelWidth,
             labelFontSize: metrics.labelFontSize,
-            showLabel: homePrefs.showLabels,
+            showLabel: metrics.showLabels,
+            lightLabel: lightLabels,
             isInDock: homePrefs.isInDock(app),
             canAddToDock: !homePrefs.isDockFull,
             onTapIcon: {
@@ -1601,6 +1557,7 @@ private struct SpringBoardAppIconCell: View {
     var labelWidth: CGFloat = 74
     var labelFontSize: CGFloat = 11.5
     var showLabel: Bool = true
+    var lightLabel: Bool = false
     var isInDock: Bool = false
     var canAddToDock: Bool = true
 
@@ -1696,6 +1653,7 @@ private struct SpringBoardAppIconCell: View {
                     }
                 }
                 .buttonStyle(SpringBoardIconPressStyle())
+                .accessibilityLabel(Text(model.displayName))
                 .contextMenu {
                     appContextMenu
                 }
@@ -1736,9 +1694,10 @@ private struct SpringBoardAppIconCell: View {
 
             // Crisp Home Screen App Label
             if showLabel {
-                Text(model.isSigningInProgress ? "Signature…" : model.displayName)
+                Text(model.isSigningInProgress ? NSLocalizedString("Signature…", comment: "") : model.displayName)
                     .font(.system(size: labelFontSize, weight: .medium))
-                    .foregroundColor(.primary)
+                    .foregroundColor(lightLabel ? .white : .primary)
+                    .shadow(color: lightLabel ? Color.black.opacity(0.45) : .clear, radius: 2, x: 0, y: 1)
                     .lineLimit(1)
                     .frame(maxWidth: labelWidth)
             }

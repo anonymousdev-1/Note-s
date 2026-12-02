@@ -203,9 +203,7 @@ struct LCTabView: View {
             if let encodedCert = queryItems["cert"]?.removingPercentEncoding,
                let password = queryItems["password"],
                let certData = Data(base64Encoded: encodedCert) {
-                LCUtils.appGroupUserDefault.set(certData, forKey: "LCCertificateData")
-                LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
-                LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+                LCSharedUtils.storeCertificate(data: certData, password: password)
             }
         }
 

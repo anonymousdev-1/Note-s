@@ -211,7 +211,7 @@ struct ModernSettingsView: View {
 
                             Picker(selection: $security.autoLockDelay) {
                                 ForEach(NotesAutoLockDelay.allCases) { option in
-                                    Text(option.title).tag(option)
+                                    Text(option.title.loc).tag(option)
                                 }
                             } label: {
                                 settingsLabel(
@@ -461,9 +461,21 @@ struct ModernSettingsView: View {
                         )
                     }
 
+                    NavigationLink {
+                        NotesLanguageListView()
+                    } label: {
+                        HStack {
+                            settingsLabel(icon: "globe", color: .blue, title: "Langue")
+                            Spacer()
+                            Text(verbatim: NotesLanguageManager.currentDisplayName)
+                                .font(.system(size: 15))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
                     Picker(selection: $security.wallpaperTheme) {
                         ForEach(NotesWallpaperTheme.allCases) { theme in
-                            Text(theme.title).tag(theme)
+                            Text(theme.title.loc).tag(theme)
                         }
                     } label: {
                         settingsLabel(
@@ -656,12 +668,12 @@ struct ModernSettingsView: View {
         .alert("Erreur", isPresented: $errorShow) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(errorInfo)
+            Text(errorInfo.loc)
         }
         .alert("Succès", isPresented: $successShow) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(successInfo)
+            Text(successInfo.loc)
         }
         .alert("lc.settings.importCertificate".loc, isPresented: $certificateImportAlert.show) {
             Button("lc.common.ok".loc) { certificateImportAlert.close(result: true) }
@@ -761,7 +773,7 @@ struct ModernSettingsView: View {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : mode.iconName)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(isSelected ? Color(red: 0.98, green: 0.56, blue: 0.06) : .secondary)
-                    Text(mode.title)
+                    Text(mode.title.loc)
                         .font(.system(size: 12.5, weight: isSelected ? .bold : .medium, design: .rounded))
                         .foregroundColor(isSelected ? .primary : .secondary)
                         .lineLimit(1)
@@ -809,7 +821,7 @@ struct ModernSettingsView: View {
                 .foregroundColor(.white)
                 .frame(width: 29, height: 29)
                 .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text(title)
+            Text(title.loc)
                 .font(.system(size: 16))
                 .foregroundColor(.primary)
         }
@@ -850,9 +862,7 @@ struct ModernSettingsView: View {
             return
         }
 
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(certificatePassword, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.storeCertificate(data: certificateData, password: certificatePassword)
         certificateDataFound = true
         UserDefaults.standard.set(LCSharedUtils.appGroupID(), forKey: "LCAppGroupID")
     }
@@ -906,9 +916,7 @@ struct ModernSettingsView: View {
     }
 
     private func onSideStoreCertificateCallback(certificateData: Data, password: String) {
-        LCUtils.appGroupUserDefault.set(certificateData, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.storeCertificate(data: certificateData, password: password)
         certificateDataFound = true
         successInfo = "Certificat importé avec succès."
         successShow = true
@@ -916,9 +924,7 @@ struct ModernSettingsView: View {
 
     private func removeCertificate() async {
         guard let doRemove = await certificateRemoveAlert.open(), doRemove else { return }
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateData")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificatePassword")
-        LCUtils.appGroupUserDefault.set(nil, forKey: "LCCertificateUpdateDate")
+        LCSharedUtils.removeStoredCertificate()
         certificateDataFound = false
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")
     }

@@ -794,6 +794,12 @@ CFTypeRef LCHostCopySharedDefaultsValue(const char *key) {
     if (!key || !key[0]) return NULL;
     @try {
         id value = [lcSharedDefaults objectForKey:@(key)];
+        if (!value) {
+            NSString *groupID = [LCSharedUtils appGroupID];
+            if (groupID.length && ![groupID isEqualToString:@"Unknown"]) {
+                value = [[[NSUserDefaults alloc] initWithSuiteName:groupID] objectForKey:@(key)];
+            }
+        }
         if (!value) value = [lcUserDefaults objectForKey:@(key)];
         return value ? CFBridgingRetain(value) : NULL;
     } @catch (NSException *e) {
@@ -803,7 +809,8 @@ CFTypeRef LCHostCopySharedDefaultsValue(const char *key) {
 
 static void LCNestedGuestImportHostCertificate(void) {
     NSUserDefaults *target = lcSharedDefaults ?: lcUserDefaults;
-    if (!target || [target objectForKey:@"LCCertificatePassword"]) return;
+    if (!target) return;
+    // Always refresh from the host: its certificate is the one that matches the running process.
     NSArray<NSString *> *keys = @[@"LCCertificateData", @"LCCertificatePassword", @"LCCertificateUpdateDate"];
     NSMutableDictionary *found = [NSMutableDictionary new];
     CFTypeRef (*hostCopy)(const char *) = (CFTypeRef (*)(const char *))dlsym(RTLD_DEFAULT, "LCHostCopySharedDefaultsValue");
@@ -822,10 +829,19 @@ static void LCNestedGuestImportHostCertificate(void) {
         }
     }
     if (found[@"LCCertificateData"] && found[@"LCCertificatePassword"]) {
-        for (NSString *key in found) {
-            [target setObject:found[key] forKey:key];
+        NSMutableArray<NSUserDefaults *> *targets = [NSMutableArray arrayWithObject:target];
+        if (lcUserDefaults && lcUserDefaults != target) [targets addObject:lcUserDefaults];
+        NSString *groupID = [LCSharedUtils appGroupID];
+        if (groupID.length && ![groupID isEqualToString:@"Unknown"]) {
+            NSUserDefaults *suite = [[NSUserDefaults alloc] initWithSuiteName:groupID];
+            if (suite) [targets addObject:suite];
         }
-        [target synchronize];
+        for (NSUserDefaults *t in targets) {
+            for (NSString *key in found) {
+                [t setObject:found[key] forKey:key];
+            }
+            [t synchronize];
+        }
     }
 }
 

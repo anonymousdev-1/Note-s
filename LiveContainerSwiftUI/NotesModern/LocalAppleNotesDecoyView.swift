@@ -400,7 +400,7 @@ private struct LocalNotesFoldersHomeView: View {
                         .foregroundColor(.primary)
                 }
 
-                Text(title)
+                Text(title.loc)
                     .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                     .foregroundColor(.secondary)
             }
@@ -422,7 +422,7 @@ private struct LocalNotesFoldersHomeView: View {
                     .frame(width: 28, height: 28)
                     .background(iconColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-                Text(title)
+                Text(title.loc)
                     .font(.system(size: 16.5, weight: .medium))
                     .foregroundColor(.primary)
 

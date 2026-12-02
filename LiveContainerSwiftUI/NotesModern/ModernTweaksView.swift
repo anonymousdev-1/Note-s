@@ -212,7 +212,7 @@ struct ModernTweakFolderScreen: View {
         .alert("Erreur Tweaks", isPresented: $errorShow) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(errorInfo)
+            Text(errorInfo.loc)
         }
     }
 
@@ -229,7 +229,7 @@ struct ModernTweakFolderScreen: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(value)
                     .font(.system(size: 19, weight: .bold, design: .rounded))
-                Text(label)
+                Text(label.loc)
                     .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
                     .lineLimit(1)

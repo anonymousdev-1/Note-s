@@ -106,7 +106,7 @@ final class NativeNotesTabBarController: UITabBarController, UITabBarControllerD
         let appsVC = UIHostingController(rootView: appsRoot)
         appsVC.view.backgroundColor = .clear
         appsVC.tabBarItem = UITabBarItem(
-            title: "Apps",
+            title: NSLocalizedString("Apps", comment: ""),
             image: UIImage(systemName: "square.grid.2x2"),
             selectedImage: UIImage(systemName: "square.grid.2x2.fill")
         )
@@ -124,7 +124,7 @@ final class NativeNotesTabBarController: UITabBarController, UITabBarControllerD
             let sourcesVC = UIHostingController(rootView: sourcesRoot)
             sourcesVC.view.backgroundColor = .clear
             sourcesVC.tabBarItem = UITabBarItem(
-                title: "Sources",
+                title: NSLocalizedString("Sources", comment: ""),
                 image: UIImage(systemName: "sparkles.rectangle.stack"),
                 selectedImage: UIImage(systemName: "sparkles.rectangle.stack.fill")
             )
@@ -138,7 +138,7 @@ final class NativeNotesTabBarController: UITabBarController, UITabBarControllerD
             let tweaksVC = UIHostingController(rootView: tweaksRoot)
             tweaksVC.view.backgroundColor = .clear
             tweaksVC.tabBarItem = UITabBarItem(
-                title: "Tweaks",
+                title: NSLocalizedString("Tweaks", comment: ""),
                 image: UIImage(systemName: "wrench.and.screwdriver"),
                 selectedImage: UIImage(systemName: "wrench.and.screwdriver.fill")
             )
@@ -153,7 +153,7 @@ final class NativeNotesTabBarController: UITabBarController, UITabBarControllerD
         let settingsVC = UIHostingController(rootView: settingsRoot)
         settingsVC.view.backgroundColor = .clear
         settingsVC.tabBarItem = UITabBarItem(
-            title: "Réglages",
+            title: NSLocalizedString("Réglages", comment: ""),
             image: UIImage(systemName: "gearshape"),
             selectedImage: UIImage(systemName: "gearshape.fill")
         )
@@ -221,11 +221,14 @@ final class NativeNotesTabBarController: UITabBarController, UITabBarControllerD
 
 struct NotesAmbientWallpaper: View {
     var explicitTheme: NotesWallpaperTheme? = nil
+    var allowImage: Bool = false
     @ObservedObject private var security = NotesSecurityManager.shared
+    @ObservedObject private var wallpapers = NotesWallpaperStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
-    init(theme: NotesWallpaperTheme? = nil) {
+    init(theme: NotesWallpaperTheme? = nil, allowImage: Bool = false) {
         self.explicitTheme = theme
+        self.allowImage = allowImage
     }
 
     private var theme: NotesWallpaperTheme {
@@ -233,6 +236,19 @@ struct NotesAmbientWallpaper: View {
     }
 
     var body: some View {
+        let dark = (colorScheme == .dark)
+        if allowImage, let image = wallpapers.displayImage(dark: dark) {
+            let borrowed = wallpapers.isBorrowed(dark: dark)
+            NotesWallpaperImageView(
+                image: image,
+                dim: dark && wallpapers.dimInDarkMode ? (borrowed ? 0.40 : 0.22) : 0.0
+            )
+        } else {
+            gradientBody
+        }
+    }
+
+    private var gradientBody: some View {
         ZStack {
             baseGradient
                 .ignoresSafeArea()

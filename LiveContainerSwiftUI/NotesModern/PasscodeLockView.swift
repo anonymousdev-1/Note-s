@@ -159,12 +159,12 @@ struct PasscodeLockView: View {
                     .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
             }
 
-            Text(headerTitle)
+            Text(headerTitle.loc)
                 .font(.system(size: compact ? 19 : 21, weight: .bold, design: .rounded))
                 .foregroundColor(.primary)
                 .multilineTextAlignment(.center)
 
-            Text(effectiveSubtitle)
+            Text(effectiveSubtitle.loc)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundColor(isLockedOutNow ? .orange : .secondary)
                 .multilineTextAlignment(.center)
