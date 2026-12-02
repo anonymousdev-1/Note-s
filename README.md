@@ -25,17 +25,17 @@
 
 ## 📸 Screenshots / Captures
 
-| Notes (decoy) | Unlock | Home screen | Home (dark) |
+| Decoy — folders<br>Leurre — dossiers | Decoy — notes<br>Leurre — notes | Secret code setup<br>Création du code | What's new<br>Nouveautés |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/01-decoy-notes.png" width="200"/> | <img src="docs/screenshots/02-unlock.png" width="200"/> | <img src="docs/screenshots/03-home-light.png" width="200"/> | <img src="docs/screenshots/04-home-dark.png" width="200"/> |
+| <img src="docs/screenshots/01-decoy-folders.png" width="200"/> | <img src="docs/screenshots/02-decoy-notes.png" width="200"/> | <img src="docs/screenshots/03-setup-code.png" width="200"/> | <img src="docs/screenshots/04-whats-new.png" width="200"/> |
 
-| Large icons | Wallpapers | App settings | Signing |
+| Home screen<br>Écran d'accueil | Sources | Tweaks | Settings<br>Réglages |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/05-home-large-icons.png" width="200"/> | <img src="docs/screenshots/06-wallpapers.png" width="200"/> | <img src="docs/screenshots/07-app-settings.png" width="200"/> | <img src="docs/screenshots/08-signing.png" width="200"/> |
+| <img src="docs/screenshots/05-home.png" width="200"/> | <img src="docs/screenshots/06-sources.png" width="200"/> | <img src="docs/screenshots/07-tweaks.png" width="200"/> | <img src="docs/screenshots/08-settings.png" width="200"/> |
 
-| Sources | Tweaks | Settings | iPad |
+| Security<br>Sécurité | JIT-Less signing<br>Signature JIT-Less | Appearance<br>Apparence | Support<br>Soutien |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/09-sources.png" width="200"/> | <img src="docs/screenshots/10-tweaks.png" width="200"/> | <img src="docs/screenshots/11-settings.png" width="200"/> | <img src="docs/screenshots/12-ipad.png" width="200"/> |
+| <img src="docs/screenshots/09-security.png" width="200"/> | <img src="docs/screenshots/10-signing.png" width="200"/> | <img src="docs/screenshots/11-appearance.png" width="200"/> | <img src="docs/screenshots/12-support.png" width="200"/> |
 
 ---
 
