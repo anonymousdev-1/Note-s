@@ -1,0 +1,74 @@
+name: Test iOS – agent-sim (Linux, sans Mac)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipas:
+        description: "bundle_id=url;... (default: latest releases of the 3 apps)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  agent-sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Free disk space
+        run: |
+          df -h / /mnt
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h / /mnt
+          nproc; free -g
+
+      - name: Boot an iOS phone (agent-sim / x86Sim)
+        id: sim
+        uses: Developing-Gamer/agent-sim@main
+        with:
+          phones: 1
+          fidelity: fast
+          agent-sim-version: latest
+          cache: "false"
+          data-dir: /mnt/x86sim
+
+      - name: Install and launch the apps
+        shell: bash
+        run: |
+          set -u
+          mkdir -p results
+          agent-sim doctor > results/doctor.txt 2>&1 || true
+          LIST="${{ github.event.inputs.ipas }}"
+          if [ -z "$LIST" ]; then
+            LIST="com.anonymous.unusable_app=https://github.com/lozegerard28-droid/unusable_app/releases/download/v4.4.3-beta/calculette_V44_3_beta.ipa;com.kdt.livecontainer=https://github.com/lozegerard28-droid/notes_app/releases/download/v2.2.1/Notes.ipa;com.calcvault.calculatrice=https://github.com/lozegerard28-droid/calc_vault/releases/download/v1.2.2/Calculatrice.ipa"
+          fi
+          IFS=';' read -ra ITEMS <<< "$LIST"
+          for ITEM in "${ITEMS[@]}"; do
+            BID="${ITEM%%=*}"; URL="${ITEM#*=}"
+            D="results/$BID"; mkdir -p "$D"
+            echo "=== $BID"
+            curl -fsSL -o "$D/app.ipa" "$URL" || { echo "download failed"; continue; }
+            timeout 600 agent-sim install "$D/app.ipa" > "$D/install.txt" 2>&1 || echo "install failed" | tee -a "$D/install.txt"
+            timeout 120 agent-sim launch "$BID" > "$D/launch.txt" 2>&1 || echo "launch failed" | tee -a "$D/launch.txt"
+            sleep 25
+            timeout 60 agent-sim snapshot > "$D/snapshot.txt" 2>&1 || true
+            timeout 60 agent-sim screenshot -o "$D/launch.png" > /dev/null 2>&1 || true
+            timeout 60 agent-sim appearance dark > /dev/null 2>&1 || true
+            sleep 4
+            timeout 60 agent-sim screenshot -o "$D/launch_dark.png" > /dev/null 2>&1 || true
+            timeout 60 agent-sim appearance light > /dev/null 2>&1 || true
+            timeout 60 agent-sim logs > "$D/logs.txt" 2>&1 || true
+            timeout 60 agent-sim terminate "$BID" > /dev/null 2>&1 || true
+            rm -f "$D/app.ipa"
+          done
+          ls -R results
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-sim-results
+          path: results
+
+      - uses: Developing-Gamer/agent-sim/cleanup@main
+        if: always()
