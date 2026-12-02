@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
+      - uses: actions/checkout@v4
+
       - name: Free disk space
         run: |
           df -h / /mnt
@@ -38,7 +40,7 @@ jobs:
         run: |
           set -u
           mkdir -p results
-          agent-sim doctor > results/doctor.txt 2>&1 || true
+          agent-sim --help > results/help.txt 2>&1 || true
           LIST="${{ github.event.inputs.ipas }}"
           if [ -z "$LIST" ]; then
             LIST="com.anonymous.unusable_app=https://github.com/lozegerard28-droid/unusable_app/releases/download/v4.4.3-beta/calculette_V44_3_beta.ipa;com.kdt.livecontainer=https://github.com/lozegerard28-droid/notes_app/releases/download/v2.2.1/Notes.ipa;com.calcvault.calculatrice=https://github.com/lozegerard28-droid/calc_vault/releases/download/v1.2.2/Calculatrice.ipa"
@@ -48,11 +50,14 @@ jobs:
             BID="${ITEM%%=*}"; URL="${ITEM#*=}"
             D="results/$BID"; mkdir -p "$D"
             echo "=== $BID"
-            curl -fsSL -o "$D/app.ipa" "$URL" || { echo "download failed"; continue; }
+            curl -fsSL -o "$D/orig.ipa" "$URL" || { echo "download failed"; continue; }
+            python3 .github/sim/fix_macho_for_sim.py "$D/orig.ipa" "$D/app.ipa" | tee "$D/patch.txt"
+            rm -f "$D/orig.ipa"
             timeout 600 agent-sim install "$D/app.ipa" > "$D/install.txt" 2>&1 || echo "install failed" | tee -a "$D/install.txt"
             timeout 120 agent-sim launch "$BID" > "$D/launch.txt" 2>&1 || echo "launch failed" | tee -a "$D/launch.txt"
             sleep 25
             timeout 60 agent-sim snapshot > "$D/snapshot.txt" 2>&1 || true
+            timeout 60 agent-sim snapshot --json > "$D/snapshot.json" 2>&1 || true
             timeout 60 agent-sim screenshot -o "$D/launch.png" > /dev/null 2>&1 || true
             timeout 60 agent-sim appearance dark > /dev/null 2>&1 || true
             sleep 4
