@@ -16,6 +16,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     @EnvironmentObject private var sharedAppSortManager: LCAppSortManager
     @EnvironmentObject var downloadHelper: DownloadHelper
     @ObservedObject private var security = NotesSecurityManager.shared
+    @ObservedObject private var homePrefs = NotesHomePreferences.shared
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
@@ -65,8 +66,8 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     @State private var safariViewOpened = false
     @State private var safariViewURL = URL(string: "https://apple.com")!
 
-    private let appsPerPage = 20 // 4 columns x 5 rows (iPhone Home Screen standard)
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 4)
+    /// Last computed page capacity of the adaptive grid (columns x rows for the current screen).
+    @State private var lastPerPage: Int = 20
 
     private var visibleApps: [LCAppModel] {
         var list = sharedAppSortManager.sortedApps
@@ -82,12 +83,35 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
         }
     }
 
-    private var pagedApps: [[LCAppModel]] {
-        let all = visibleApps
+    /// Apps pinned in the favourites Dock (only when not searching).
+    private var dockApps: [LCAppModel] {
+        guard homePrefs.showDock, !isSearching else { return [] }
+        return homePrefs.dockApps(from: visibleApps)
+    }
+
+    /// Apps shown on the paged grid (Dock apps live in the Dock, like on iOS).
+    private var gridApps: [LCAppModel] {
+        let docked = dockApps
+        guard !docked.isEmpty else { return visibleApps }
+        return visibleApps.filter { !docked.contains($0) }
+    }
+
+    private func pagedApps(perPage: Int) -> [[LCAppModel]] {
+        let all = gridApps
+        let size = max(1, perPage)
         guard !all.isEmpty else { return [] }
-        return stride(from: 0, to: all.count, by: appsPerPage).map { start in
-            Array(all[start..<min(start + appsPerPage, all.count)])
+        return stride(from: 0, to: all.count, by: size).map { start in
+            Array(all[start..<min(start + size, all.count)])
         }
+    }
+
+    private var recentApps: [LCAppModel] {
+        let all = visibleApps.filter { $0.appInfo.lastLaunched != nil }
+        let sorted = all.sorted { lhs, rhs in
+            (lhs.appInfo.lastLaunched ?? Date.distantPast) > (rhs.appInfo.lastLaunched ?? Date.distantPast)
+        }
+        let limit = UIDevice.current.userInterfaceIdiom == .pad ? 6 : 4
+        return Array(sorted.prefix(limit))
     }
 
     private var hasCertificate: Bool {
@@ -119,52 +143,15 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
 
-                // Main Home Screen Content Area
-                if visibleApps.isEmpty {
+                // Main Home Screen Content Area (adaptive: iPhone SE → iPad Pro 13")
+                if visibleApps.isEmpty && isSearching && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    noSearchResultsView
+                } else if visibleApps.isEmpty {
                     emptySpringBoardState
-                } else if isSearching {
-                    // Continuous scrollable 4-column grid while searching
-                    ScrollView(showsIndicators: false) {
-                        LazyVGrid(columns: columns, spacing: 20) {
-                            ForEach(visibleApps, id: \.self) { app in
-                                makeAppIconCell(for: app)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
-                        .padding(.bottom, 120)
-                    }
                 } else {
-                    // Authentic Paged iPhone Home Screen (4x5 pages)
-                    TabView(selection: $currentPage) {
-                        ForEach(Array(pagedApps.enumerated()), id: \.offset) { pageIdx, pageItems in
-                            VStack(spacing: 0) {
-                                LazyVGrid(columns: columns, spacing: 20) {
-                                    ForEach(pageItems, id: \.self) { app in
-                                        makeAppIconCell(for: app)
-                                    }
-                                }
-                                .padding(.horizontal, 20)
-                                .padding(.top, 12)
-
-                                Spacer(minLength: 0)
-                            }
-                            .tag(pageIdx)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if isJiggling {
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                        isJiggling = false
-                                    }
-                                }
-                            }
-                        }
+                    GeometryReader { geo in
+                        adaptiveHomeContent(in: geo.size)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-
-                    // iOS 26 Spotlight "Rechercher" Pill / Page Dots right above Native Liquid Glass Tab Bar
-                    bottomPageAndSpotlightCapsule
-                        .padding(.bottom, 16)
                 }
             }
         }
@@ -340,6 +327,115 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
         }
     }
 
+    // MARK: - Adaptive Home Content (widgets, paged grid, Dock)
+
+    @ViewBuilder
+    private func adaptiveHomeContent(in size: CGSize) -> some View {
+        let docked = dockApps
+        let showWidgets = homePrefs.showWidgets && !isSearching && size.height > 420
+        let widgetsHeight: CGFloat = showWidgets ? 116 : 0
+        let dockIconSize: CGFloat = min(max(size.width / 7.2, 46), UIDevice.current.userInterfaceIdiom == .pad ? 70 : 60)
+        let dockHeight: CGFloat = docked.isEmpty ? 0 : dockIconSize + 36
+        let bottomBarHeight: CGFloat = isSearching ? 0 : 42
+        let gridHeight = max(110, size.height - widgetsHeight - dockHeight - bottomBarHeight - 16)
+        let metrics = NotesHomeGridMetrics.make(
+            size: CGSize(width: size.width, height: gridHeight),
+            scale: homePrefs.iconSize.scale,
+            showLabels: homePrefs.showLabels
+        )
+
+        VStack(spacing: 0) {
+            if showWidgets {
+                NotesHomeWidgetsRow(
+                    recentApps: recentApps,
+                    totalApps: visibleApps.count,
+                    hasCertificate: hasCertificate,
+                    darkModeIcon: darkModeIcon,
+                    availableWidth: size.width - metrics.horizontalPadding * 2,
+                    onLaunch: { app in
+                        Task { await launchAppModel(app, multitask: nil) }
+                    }
+                )
+                .padding(.horizontal, metrics.horizontalPadding)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+                .transition(.opacity)
+            }
+
+            if isSearching {
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: metrics.gridItems, spacing: metrics.rowSpacing) {
+                        ForEach(visibleApps, id: \.self) { app in
+                            makeAppIconCell(for: app, metrics: metrics)
+                        }
+                    }
+                    .padding(.horizontal, metrics.horizontalPadding)
+                    .padding(.top, 10)
+                    .padding(.bottom, 120)
+                }
+            } else {
+                let pages = pagedApps(perPage: metrics.perPage)
+                TabView(selection: $currentPage) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { pageIdx, pageItems in
+                        VStack(spacing: 0) {
+                            LazyVGrid(columns: metrics.gridItems, spacing: metrics.rowSpacing) {
+                                ForEach(pageItems, id: \.self) { app in
+                                    makeAppIconCell(for: app, metrics: metrics)
+                                }
+                            }
+                            .padding(.horizontal, metrics.horizontalPadding)
+                            .padding(.top, 8)
+
+                            Spacer(minLength: 0)
+                        }
+                        .tag(pageIdx)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if isJiggling {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                    isJiggling = false
+                                }
+                            }
+                        }
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .onAppear {
+                    lastPerPage = metrics.perPage
+                    clampCurrentPage()
+                }
+                .onChange(of: metrics.perPage) { newValue in
+                    lastPerPage = newValue
+                    clampCurrentPage()
+                }
+
+                // iOS 26 Spotlight "Rechercher" Pill / Page Dots right above the Dock & Liquid Glass Tab Bar
+                bottomPageAndSpotlightCapsule(pageCount: pages.count)
+                    .frame(height: bottomBarHeight - 10)
+                    .padding(.bottom, docked.isEmpty ? 14 : 8)
+
+                if !docked.isEmpty {
+                    NotesGlassDock(
+                        apps: docked,
+                        iconSize: dockIconSize,
+                        darkModeIcon: darkModeIcon,
+                        onLaunch: { app in
+                            Task { await launchAppModel(app, multitask: nil) }
+                        },
+                        onRemove: { app in
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                                homePrefs.toggleDock(app)
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+        }
+    }
+
     // MARK: - Header, Spotlight & Empty Views
 
     private var topGlassHeaderBar: some View {
@@ -360,6 +456,8 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                     Text("Note's")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundColor(.primary)
+                        .lineLimit(1)
+                        .fixedSize()
 
                     Image(systemName: security.isPasscodeEnabled ? "lock.fill" : "note.text")
                         .font(.system(size: 11, weight: .semibold))
@@ -598,11 +696,11 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8))
     }
 
-    private var bottomPageAndSpotlightCapsule: some View {
+    private func bottomPageAndSpotlightCapsule(pageCount: Int) -> some View {
         HStack(spacing: 12) {
-            if pagedApps.count > 1 {
+            if pageCount > 1 {
                 HStack(spacing: 6) {
-                    ForEach(0..<pagedApps.count, id: \.self) { idx in
+                    ForEach(0..<pageCount, id: \.self) { idx in
                         Circle()
                             .fill(idx == currentPage ? Color.primary : Color.primary.opacity(0.28))
                             .frame(width: idx == currentPage ? 7 : 6, height: idx == currentPage ? 7 : 6)
@@ -643,6 +741,40 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
         }
     }
 
+    private var noSearchResultsView: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 38, weight: .light))
+                .foregroundColor(.secondary.opacity(0.6))
+            Text("Aucun résultat pour « \(searchQuery) »")
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 30)
+            Text("Vérifiez l'orthographe ou cherchez dans le catalogue des Sources.")
+                .font(.system(size: 13.5))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 36)
+            Button {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                    sharedModel.selectedTab = .sources
+                }
+            } label: {
+                Label("Chercher dans les Sources", systemImage: "sparkles.rectangle.stack")
+                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(NotesPalette.accentGradient, in: Capsule())
+            }
+            .padding(.top, 4)
+            Spacer()
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private var emptySpringBoardState: some View {
         VStack(spacing: 20) {
             Spacer()
@@ -680,6 +812,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
                 emptyFeatureChip(icon: "shippingbox.fill", text: "Multi-Conteneurs")
                 emptyFeatureChip(icon: "macwindow", text: "Multitâche")
             }
+            .padding(.horizontal, 12)
 
             if sharedModel.multiLCStatus != 2 {
                 HStack(spacing: 12) {
@@ -735,6 +868,8 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
             Text(text)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundColor(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5.5)
@@ -742,11 +877,17 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     }
 
     @ViewBuilder
-    private func makeAppIconCell(for app: LCAppModel) -> some View {
+    private func makeAppIconCell(for app: LCAppModel, metrics: NotesHomeGridMetrics) -> some View {
         SpringBoardAppIconCell(
             model: app,
             darkModeIcon: darkModeIcon,
             isJiggling: isJiggling,
+            iconSize: metrics.iconSize,
+            labelWidth: metrics.labelWidth,
+            labelFontSize: metrics.labelFontSize,
+            showLabel: homePrefs.showLabels,
+            isInDock: homePrefs.isInDock(app),
+            canAddToDock: !homePrefs.isDockFull,
             onTapIcon: {
                 if isJiggling {
                     selectedAppForSettings = app
@@ -793,6 +934,11 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
             onRequestDelete: {
                 appPendingUninstall = app
                 showUninstallConfirm = true
+            },
+            onToggleDock: {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                    homePrefs.toggleDock(app)
+                }
             }
         )
     }
@@ -839,7 +985,7 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
     }
 
     private func clampCurrentPage() {
-        let maxPage = max(0, pagedApps.count - 1)
+        let maxPage = max(0, pagedApps(perPage: lastPerPage).count - 1)
         if currentPage > maxPage {
             currentPage = maxPage
         }
@@ -897,6 +1043,9 @@ struct SpringBoardAppsView: View, LCAppModelDelegate {
 
             sharedModel.apps.removeAll { $0 == app }
             sharedModel.hiddenApps.removeAll { $0 == app }
+            if homePrefs.isInDock(app) {
+                homePrefs.toggleDock(app)
+            }
 
             if deleteContainers {
                 for container in containers {
@@ -1448,6 +1597,12 @@ private struct SpringBoardAppIconCell: View {
     @ObservedObject var model: LCAppModel
     let darkModeIcon: Bool
     let isJiggling: Bool
+    var iconSize: CGFloat = 64
+    var labelWidth: CGFloat = 74
+    var labelFontSize: CGFloat = 11.5
+    var showLabel: Bool = true
+    var isInDock: Bool = false
+    var canAddToDock: Bool = true
 
     let onTapIcon: () -> Void
     let onLaunchMultitask: () -> Void
@@ -1459,6 +1614,7 @@ private struct SpringBoardAppIconCell: View {
     let onToggleHidden: () -> Void
     let onEnterJiggleMode: () -> Void
     let onRequestDelete: () -> Void
+    var onToggleDock: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var jiggleToggle = false
@@ -1481,7 +1637,7 @@ private struct SpringBoardAppIconCell: View {
             ZStack(alignment: .topLeading) {
                 Button(action: onTapIcon) {
                     ZStack {
-                        let squircle = RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        let squircle = RoundedRectangle(cornerRadius: iconSize * 0.234, style: .continuous)
 
                         // Zoomed full-bleed borderless squircle (zero white edge border)
                         Image(uiImage: iconUIImage)
@@ -1489,7 +1645,7 @@ private struct SpringBoardAppIconCell: View {
                             .interpolation(.high)
                             .aspectRatio(contentMode: .fill)
                             .scaleEffect(1.10)
-                            .frame(width: 64, height: 64)
+                            .frame(width: iconSize, height: iconSize)
                             .clipShape(squircle)
                             .shadow(
                                 color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.15),
@@ -1502,11 +1658,11 @@ private struct SpringBoardAppIconCell: View {
                         if model.isSigningInProgress || model.isAppRunning {
                             squircle
                                 .fill(Color.black.opacity(0.48))
-                                .frame(width: 64, height: 64)
+                                .frame(width: iconSize, height: iconSize)
                                 .overlay {
                                     if model.isSigningInProgress {
                                         SpringBoardPieProgress(progress: model.signProgress)
-                                            .frame(width: 34, height: 34)
+                                            .frame(width: iconSize * 0.53, height: iconSize * 0.53)
                                     } else {
                                         ProgressView()
                                             .progressViewStyle(.circular)
@@ -1536,7 +1692,7 @@ private struct SpringBoardAppIconCell: View {
                                 }
                             }
                         }
-                        .frame(width: 64, height: 64)
+                        .frame(width: iconSize, height: iconSize)
                     }
                 }
                 .buttonStyle(SpringBoardIconPressStyle())
@@ -1579,11 +1735,13 @@ private struct SpringBoardAppIconCell: View {
             }
 
             // Crisp Home Screen App Label
-            Text(model.isSigningInProgress ? "Signature…" : model.displayName)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-                .frame(maxWidth: 74)
+            if showLabel {
+                Text(model.isSigningInProgress ? "Signature…" : model.displayName)
+                    .font(.system(size: labelFontSize, weight: .medium))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: labelWidth)
+            }
         }
     }
 
@@ -1651,6 +1809,16 @@ private struct SpringBoardAppIconCell: View {
         }
 
         Section {
+            if isInDock {
+                Button(action: onToggleDock) {
+                    Label("Retirer du Dock", systemImage: "dock.arrow.down.rectangle")
+                }
+            } else if canAddToDock {
+                Button(action: onToggleDock) {
+                    Label("Ajouter au Dock", systemImage: "dock.arrow.up.rectangle")
+                }
+            }
+
             Button(action: onEnterJiggleMode) {
                 Label("Modifier l'écran d'accueil", systemImage: "apps.iphone")
             }

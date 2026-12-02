@@ -144,6 +144,33 @@ final class NotesSecurityManager: ObservableObject {
         didSet { UserDefaults.standard.set(wallpaperTheme.rawValue, forKey: Self.keyWallpaperTheme) }
     }
 
+    // MARK: Advanced security (Note's 2.1)
+    /// Locks Note's immediately when a screenshot is taken while unlocked.
+    @Published var lockOnScreenshot: Bool {
+        didSet { UserDefaults.standard.set(lockOnScreenshot, forKey: Self.keyLockOnScreenshot) }
+    }
+    /// Covers Note's with the privacy shield while the screen is recorded / mirrored.
+    @Published var hideWhenScreenCaptured: Bool {
+        didSet {
+            UserDefaults.standard.set(hideWhenScreenCaptured, forKey: Self.keyHideOnCapture)
+            refreshScreenCaptureState()
+        }
+    }
+    /// Progressive delay after repeated wrong codes (when the wrong code does not open the decoy).
+    @Published var escalatingLockoutEnabled: Bool {
+        didSet { UserDefaults.standard.set(escalatingLockoutEnabled, forKey: Self.keyEscalatingLockout) }
+    }
+    /// Keeps a local journal of failed unlock attempts.
+    @Published var intrusionJournalEnabled: Bool {
+        didSet { UserDefaults.standard.set(intrusionJournalEnabled, forKey: Self.keyIntrusionJournalEnabled) }
+    }
+    @Published private(set) var intrusionLog: [Date] = []
+    @Published private(set) var lockoutUntil: Date? = nil
+    @Published private(set) var isScreenCaptured: Bool = false
+    @Published private(set) var lastSuccessfulUnlock: Date? = nil
+    private(set) var consecutiveFailures: Int = 0
+    private var systemObservers: [NSObjectProtocol] = []
+
     private(set) var passcodeLength: Int = 4
 
     private var backgroundEnteredDate: Date?
@@ -162,6 +189,14 @@ final class NotesSecurityManager: ObservableObject {
     private static let keyAutoLockDelay = "NotesSec_AutoLockDelay"
     private static let keyPrivacyBlur = "NotesSec_PrivacyBlur"
     private static let keyWallpaperTheme = "NotesSec_WallpaperTheme"
+    private static let keyLockOnScreenshot = "NotesSec_LockOnScreenshot"
+    private static let keyHideOnCapture = "NotesSec_HideOnCapture"
+    private static let keyEscalatingLockout = "NotesSec_EscalatingLockout"
+    private static let keyIntrusionJournalEnabled = "NotesSec_IntrusionJournalEnabled"
+    private static let keyIntrusionLog = "NotesSec_IntrusionLog"
+    private static let keyFailCount = "NotesSec_FailCount"
+    private static let keyLockoutUntil = "NotesSec_LockoutUntil"
+    private static let keyLastUnlock = "NotesSec_LastUnlock"
 
     private struct VaultRecord: Codable {
         let salt: String
@@ -183,6 +218,15 @@ final class NotesSecurityManager: ObservableObject {
         if defaults.object(forKey: Self.keyStealthLaunch) == nil {
             defaults.set(false, forKey: Self.keyStealthLaunch)
         }
+        if defaults.object(forKey: Self.keyHideOnCapture) == nil {
+            defaults.set(true, forKey: Self.keyHideOnCapture)
+        }
+        if defaults.object(forKey: Self.keyEscalatingLockout) == nil {
+            defaults.set(true, forKey: Self.keyEscalatingLockout)
+        }
+        if defaults.object(forKey: Self.keyIntrusionJournalEnabled) == nil {
+            defaults.set(true, forKey: Self.keyIntrusionJournalEnabled)
+        }
 
         let existingRecord = Self.readVaultRecordStatic()
         if defaults.object(forKey: Self.keyPasscodeEnabled) == nil {
@@ -197,6 +241,21 @@ final class NotesSecurityManager: ObservableObject {
         self.autoLockDelay = NotesAutoLockDelay(rawValue: defaults.integer(forKey: Self.keyAutoLockDelay)) ?? .immediately
         self.privacyBlurEnabled = defaults.bool(forKey: Self.keyPrivacyBlur)
         self.wallpaperTheme = NotesWallpaperTheme(rawValue: defaults.string(forKey: Self.keyWallpaperTheme) ?? "") ?? .ios26Dynamic
+        self.lockOnScreenshot = defaults.bool(forKey: Self.keyLockOnScreenshot)
+        self.hideWhenScreenCaptured = defaults.bool(forKey: Self.keyHideOnCapture)
+        self.escalatingLockoutEnabled = defaults.bool(forKey: Self.keyEscalatingLockout)
+        self.intrusionJournalEnabled = defaults.bool(forKey: Self.keyIntrusionJournalEnabled)
+        let storedLog = (defaults.array(forKey: Self.keyIntrusionLog) as? [Double]) ?? []
+        self.intrusionLog = storedLog.map { Date(timeIntervalSince1970: $0) }
+        self.consecutiveFailures = defaults.integer(forKey: Self.keyFailCount)
+        let storedLockout = defaults.double(forKey: Self.keyLockoutUntil)
+        if storedLockout > Date().timeIntervalSince1970 {
+            self.lockoutUntil = Date(timeIntervalSince1970: storedLockout)
+        }
+        let storedUnlock = defaults.double(forKey: Self.keyLastUnlock)
+        if storedUnlock > 0 {
+            self.lastSuccessfulUnlock = Date(timeIntervalSince1970: storedUnlock)
+        }
 
         refreshBiometricType()
 
@@ -220,7 +279,120 @@ final class NotesSecurityManager: ObservableObject {
 
         DispatchQueue.main.async { [weak self] in
             self?.applyAppearanceToAllWindows(animated: false)
+            self?.installSystemObservers()
         }
+    }
+
+    // MARK: - Screenshot / Screen Recording Protection
+
+    private func installSystemObservers() {
+        guard systemObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let shot = center.addObserver(
+            forName: UIApplication.userDidTakeScreenshotNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleScreenshotTaken()
+            }
+        }
+        let capture = center.addObserver(
+            forName: UIScreen.capturedDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshScreenCaptureState()
+            }
+        }
+        systemObservers = [shot, capture]
+        refreshScreenCaptureState()
+    }
+
+    private func handleScreenshotTaken() {
+        guard lockOnScreenshot, hasPasscodeConfigured, gateState == .unlocked else { return }
+        lockNow(openDecoyDirectly: nil)
+    }
+
+    func refreshScreenCaptureState() {
+        var captured = false
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            if windowScene.screen.isCaptured {
+                captured = true
+                break
+            }
+        }
+        let newValue = hideWhenScreenCaptured && captured
+        if newValue != isScreenCaptured {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isScreenCaptured = newValue
+            }
+        }
+    }
+
+    // MARK: - Failed Attempts, Lockout & Intrusion Journal
+
+    /// Seconds remaining before a new code can be typed (0 when not locked out).
+    func lockoutRemaining(at date: Date = Date()) -> Int {
+        guard let until = lockoutUntil else { return 0 }
+        let remaining = until.timeIntervalSince(date)
+        return remaining > 0 ? Int(remaining.rounded(.up)) : 0
+    }
+
+    func isLockedOut(at date: Date = Date()) -> Bool {
+        lockoutRemaining(at: date) > 0
+    }
+
+    func registerFailedAttempt() {
+        consecutiveFailures += 1
+        let defaults = UserDefaults.standard
+        defaults.set(consecutiveFailures, forKey: Self.keyFailCount)
+        if intrusionJournalEnabled {
+            var log = intrusionLog
+            log.insert(Date(), at: 0)
+            if log.count > 100 { log = Array(log.prefix(100)) }
+            intrusionLog = log
+            defaults.set(log.map { $0.timeIntervalSince1970 }, forKey: Self.keyIntrusionLog)
+        }
+        guard escalatingLockoutEnabled, !wrongCodeOpensDecoy || gateState != .keypadLocked else { return }
+        let delay: TimeInterval
+        switch consecutiveFailures {
+        case 0..<5: delay = 0
+        case 5: delay = 30
+        case 6: delay = 60
+        case 7: delay = 120
+        case 8: delay = 300
+        default: delay = 900
+        }
+        if delay > 0 {
+            let until = Date().addingTimeInterval(delay)
+            lockoutUntil = until
+            defaults.set(until.timeIntervalSince1970, forKey: Self.keyLockoutUntil)
+        }
+    }
+
+    func registerSuccessfulUnlock() {
+        consecutiveFailures = 0
+        lockoutUntil = nil
+        let now = Date()
+        lastSuccessfulUnlock = now
+        let defaults = UserDefaults.standard
+        defaults.set(0, forKey: Self.keyFailCount)
+        defaults.removeObject(forKey: Self.keyLockoutUntil)
+        defaults.set(now.timeIntervalSince1970, forKey: Self.keyLastUnlock)
+    }
+
+    /// Failed attempts recorded since the last successful unlock.
+    var failedAttemptsSinceLastUnlock: Int {
+        guard let last = lastSuccessfulUnlock else { return intrusionLog.count }
+        return intrusionLog.filter { $0 > last }.count
+    }
+
+    func clearIntrusionLog() {
+        intrusionLog = []
+        UserDefaults.standard.removeObject(forKey: Self.keyIntrusionLog)
     }
 
     var hasPasscodeConfigured: Bool {
@@ -317,7 +489,12 @@ final class NotesSecurityManager: ObservableObject {
     }
 
     func evaluateKeypadSubmission(_ code: String) -> Bool {
+        if isLockedOut() {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return false
+        }
         if verifyPasscode(code) {
+            registerSuccessfulUnlock()
             let gen = UINotificationFeedbackGenerator()
             gen.notificationOccurred(.success)
             withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
@@ -325,6 +502,7 @@ final class NotesSecurityManager: ObservableObject {
             }
             return true
         } else {
+            registerFailedAttempt()
             if wrongCodeOpensDecoy {
                 let gen = UIImpactFeedbackGenerator(style: .light)
                 gen.impactOccurred()
@@ -343,6 +521,7 @@ final class NotesSecurityManager: ObservableObject {
         guard isPasscodeEnabled else { return false }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if verifyPasscode(trimmed) {
+            registerSuccessfulUnlock()
             unlockFromDecoy()
             return true
         }
@@ -360,6 +539,7 @@ final class NotesSecurityManager: ObservableObject {
             if suffixDigits.count == record.length,
                suffixDigits.allSatisfy(\.isNumber),
                verifyPasscode(suffixDigits) {
+                registerSuccessfulUnlock()
                 let stripped = String(withoutEq.dropLast(record.length))
                 unlockFromDecoy()
                 return stripped
@@ -426,6 +606,7 @@ final class NotesSecurityManager: ObservableObject {
                 localizedReason: "Déverrouiller Note's"
             )
             if success {
+                registerSuccessfulUnlock()
                 let gen = UINotificationFeedbackGenerator()
                 gen.notificationOccurred(.success)
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {

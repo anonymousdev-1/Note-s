@@ -25,6 +25,7 @@ struct ModernSourcesView: View {
 
     enum SourcesSegment: String, CaseIterable, Identifiable {
         case catalogue = "Catalogue"
+        case updates = "Mises à jour"
         case depots = "Dépôts"
         var id: String { rawValue }
     }
@@ -34,6 +35,59 @@ struct ModernSourcesView: View {
         let sourceName: String
         let sourceURL: URL
         let app: AltStoreSourceApp
+    }
+
+    struct SourceUpdateItem: Identifiable {
+        var id: String { entry.id }
+        let entry: CatalogEntry
+        let installed: LCAppModel
+        let installedVersion: String
+        let newVersion: String
+        let downloadURL: URL
+    }
+
+    /// Installed apps for which a connected repository publishes a newer version.
+    private var availableUpdates: [SourceUpdateItem] {
+        var installedApps = sharedModel.apps
+        if sharedModel.isHiddenAppUnlocked {
+            installedApps.append(contentsOf: sharedModel.hiddenApps)
+        }
+        guard !installedApps.isEmpty else { return [] }
+        var bestByBundle: [String: CatalogEntry] = [:]
+        for item in viewModel.sources {
+            guard let source = item.source else { continue }
+            for app in source.apps {
+                guard let newVersion = app.latestVersion?.version else { continue }
+                let entry = CatalogEntry(sourceName: source.name, sourceURL: item.url, app: app)
+                if let current = bestByBundle[app.bundleIdentifier],
+                   let currentVersion = current.app.latestVersion?.version,
+                   !NotesVersionCompare.isNewer(newVersion, than: currentVersion) {
+                    continue
+                }
+                bestByBundle[app.bundleIdentifier] = entry
+            }
+        }
+        var result: [SourceUpdateItem] = []
+        for installed in installedApps {
+            guard let entry = bestByBundle[installed.bundleIdentifier],
+                  let latest = entry.app.latestVersion else { continue }
+            let installedVersion: String = installed.appInfo.version() ?? ""
+            guard !installedVersion.isEmpty,
+                  NotesVersionCompare.isNewer(latest.version, than: installedVersion) else { continue }
+            if result.contains(where: { $0.entry.id == entry.id }) { continue }
+            result.append(SourceUpdateItem(
+                entry: entry,
+                installed: installed,
+                installedVersion: installedVersion,
+                newVersion: latest.version,
+                downloadURL: latest.downloadURL
+            ))
+        }
+        return result.sorted { $0.entry.app.name.localizedCaseInsensitiveCompare($1.entry.app.name) == .orderedAscending }
+    }
+
+    private func updateItem(for entry: CatalogEntry) -> SourceUpdateItem? {
+        availableUpdates.first { $0.entry.app.bundleIdentifier == entry.app.bundleIdentifier }
     }
 
     private var allCatalogEntries: [CatalogEntry] {
@@ -64,7 +118,7 @@ struct ModernSourcesView: View {
                         // Segmented Apple Pill Control
                         Picker("Affichage", selection: $selectedSegment) {
                             ForEach(SourcesSegment.allCases) { seg in
-                                Text(seg.rawValue).tag(seg)
+                                Text(segmentTitle(seg)).tag(seg)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -77,11 +131,18 @@ struct ModernSourcesView: View {
                                 .padding(.top, 18)
                         } else if selectedSegment == .catalogue {
                             catalogueContent
+                        } else if selectedSegment == .updates {
+                            updatesContent
                         } else {
                             repositoriesListContent
                         }
                     }
                     .padding(.bottom, 32)
+                    .frame(maxWidth: 920)
+                    .frame(maxWidth: .infinity)
+                }
+                .refreshable {
+                    await viewModel.refreshAllSources()
                 }
             }
             .navigationTitle("Sources")
@@ -167,6 +228,116 @@ struct ModernSourcesView: View {
     }
 
     // MARK: - Subviews
+
+    private func segmentTitle(_ seg: SourcesSegment) -> String {
+        if seg == .updates {
+            let count = availableUpdates.count
+            return count > 0 ? "Mises à jour (\(count))" : "Mises à jour"
+        }
+        return seg.rawValue
+    }
+
+    @ViewBuilder
+    private var updatesContent: some View {
+        let updates = availableUpdates
+        if updates.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 40))
+                    .foregroundColor(.green)
+                    .padding(.top, 36)
+                Text("Toutes vos apps sont à jour")
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                Text("Note's compare les versions installées avec celles de vos dépôts. Tirez pour actualiser ou touchez ↻.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 36)
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Disponibles")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Spacer()
+                    Text("\(updates.count)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Color.red, in: Capsule())
+                }
+                .padding(.horizontal, 18)
+
+                VStack(spacing: 0) {
+                    ForEach(Array(updates.enumerated()), id: \.element.id) { idx, item in
+                        updateRow(item)
+                        if idx < updates.count - 1 {
+                            Divider().padding(.leading, 86)
+                        }
+                    }
+                }
+                .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, 18)
+
+                Text("La mise à jour remplace le paquet de l'app ; ses données et conteneurs sont conservés.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 22)
+            }
+        }
+    }
+
+    private func updateRow(_ item: SourceUpdateItem) -> some View {
+        HStack(spacing: 14) {
+            SourceAsyncSquircleIcon(url: item.entry.app.iconURL, size: 56)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.entry.app.name)
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text("v\(item.installedVersion)")
+                        .foregroundColor(.secondary)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.secondary)
+                    Text("v\(item.newVersion)")
+                        .foregroundColor(Color(red: 0.96, green: 0.50, blue: 0.02))
+                        .fontWeight(.semibold)
+                }
+                .font(.system(size: 12.5, design: .rounded))
+                .lineLimit(1)
+                Text(item.entry.sourceName)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary.opacity(0.8))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                triggerInstall(downloadURL: item.downloadURL)
+            } label: {
+                Text("METTRE À JOUR")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6.5)
+                    .background(NotesPalette.accentGradient, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedCatalogEntry = item.entry
+        }
+    }
 
     private var emptySourcesHeroCard: some View {
         VStack(spacing: 18) {
@@ -386,7 +557,19 @@ struct ModernSourcesView: View {
     @ViewBuilder
     private func getOrOpenCapsule(for entry: CatalogEntry) -> some View {
         let installed = findInstalledApp(bundleID: entry.app.bundleIdentifier)
-        if let installed {
+        if installed != nil, let update = updateItem(for: entry) {
+            Button {
+                triggerInstall(downloadURL: update.downloadURL)
+            } label: {
+                Text("MAJ")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 6.5)
+                    .background(NotesPalette.accentGradient, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        } else if let installed {
             Button {
                 Task { try? await installed.runApp() }
             } label: {

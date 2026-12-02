@@ -11,12 +11,23 @@
 static NSURL *guestExtensionsAppURL;
 static NSURL *guestExtensionsContainerURL;
 
+static NSString *LCGuestSafeHomePath(void) {
+    const char *home = getenv("LC_HOME_PATH");
+    if (!home || !home[0]) home = getenv("HOME");
+    if (home && home[0]) return @(home);
+    return NSHomeDirectory() ?: @"";
+}
+
 static NSError *LCGuestExtensionError(NSString *message) {
     return [NSError errorWithDomain:@"LCGuestExtension" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
 NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut) {
     NSError *error = nil;
+    if (!guestBundle || !guestExtensionsAppURL || !guestExtensionsContainerURL) {
+        if (errorOut) *errorOut = LCGuestExtensionError(@"The guest extension environment is not ready");
+        return nil;
+    }
     // Bundle identifiers are metadata from an imported app. Encode them as one
     // path component so a malformed identifier cannot escape the subcontainer.
     NSString *component = [guestBundle.bundleIdentifier stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
@@ -36,7 +47,7 @@ NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut
     } else if (NSUserDefaults.lcAppGroupPath.length) {
         appGroupPath = [NSUserDefaults.lcAppGroupPath stringByAppendingPathComponent:@"LiveContainer/Data/AppGroup"];
     } else {
-        appGroupPath = [@(getenv("LC_HOME_PATH")) stringByAppendingPathComponent:@"Documents/Data/AppGroup"];
+        appGroupPath = [LCGuestSafeHomePath() stringByAppendingPathComponent:@"Documents/Data/AppGroup"];
     }
     if (!error) [fm createDirectoryAtPath:appGroupPath withIntermediateDirectories:YES attributes:nil error:&error];
     if (!error) {
@@ -53,7 +64,7 @@ NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut
 
 
     NSDictionary *envelope = @{
-            @"bundlePath": guestBundle.bundlePath,
+            @"bundlePath": guestBundle.bundlePath ?: @"",
             @"appBundlePath": guestExtensionsAppURL.path,
             @"containerPath": containerURL.path,
             @"bookmarks": bookmarks,
@@ -61,7 +72,7 @@ NSDictionary* prepareGuestPlugInConfig(NSBundle* guestBundle, NSError** errorOut
             @"guestContainerInfo": NSUserDefaults.guestContainerInfo ?: @{},
             @"appGroupPath": NSUserDefaults.lcAppGroupPath ?: @"",
             @"parentContainerPath": guestExtensionsContainerURL.path,
-            @"lcHomePath": @(getenv("LC_HOME_PATH")),
+            @"lcHomePath": LCGuestSafeHomePath(),
     };
 
     return envelope;
@@ -197,9 +208,10 @@ void NSExtensionGuestHooksInit(NSURL *appURL, NSURL *containerURL) {
 - (instancetype)hook_initWithMachServiceName:(NSString*)serviceName {
     NSString* newServiceName = serviceName;
     NSString* guestBundleId = NSBundle.mainBundle.bundleIdentifier;
-    if([serviceName hasPrefix:guestBundleId]) {
+    NSString* hostBundleId = NSUserDefaults.lcMainBundle.bundleIdentifier;
+    if(serviceName.length > 0 && guestBundleId.length > 0 && hostBundleId.length > 0 && [serviceName hasPrefix:guestBundleId]) {
         NSString *remaining = [serviceName substringFromIndex:guestBundleId.length];
-        newServiceName = [NSUserDefaults.lcMainBundle.bundleIdentifier stringByAppendingString:remaining];
+        newServiceName = [hostBundleId stringByAppendingString:remaining];
     }
     return [self hook_initWithMachServiceName:newServiceName];
 }

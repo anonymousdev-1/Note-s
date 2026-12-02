@@ -23,6 +23,7 @@ struct LCTabView: View {
     @StateObject var downloadHelper = DownloadHelper()
     @State var shouldToggleMainWindowOpen = false
     @State private var didRunDiagnosticsAfterUnlock = false
+    @State private var showWhatsNew = false
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
 
@@ -47,7 +48,7 @@ struct LCTabView: View {
             }
 
             // App-Switcher Multitasking Privacy Blur Overlay
-            if security.showPrivacyBlur && security.gateState == .unlocked {
+            if (security.showPrivacyBlur || security.isScreenCaptured) && security.gateState == .unlocked {
                 ZStack {
                     Rectangle()
                         .fill(.ultraThinMaterial)
@@ -60,6 +61,13 @@ struct LCTabView: View {
                         Text("Note's")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
                             .foregroundColor(.primary)
+                        if security.isScreenCaptured {
+                            Text("Contenu masqué pendant l'enregistrement ou la recopie de l'écran.")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 40)
+                        }
                     }
                 }
                 .transition(.opacity)
@@ -109,6 +117,11 @@ struct LCTabView: View {
                 .navigationBarTitleDisplayMode(.inline)
             }
         }
+        .sheet(isPresented: $showWhatsNew) {
+            NotesWhatsNewView {
+                showWhatsNew = false
+            }
+        }
         .task {
             security.applyAppearanceToAllWindows()
             closeDuplicatedWindow()
@@ -124,6 +137,9 @@ struct LCTabView: View {
                 checkLastLaunchError()
                 checkAndSaveBundleId()
                 checkGetTaskAllow()
+            }
+            if newState == .unlocked {
+                presentWhatsNewIfNeeded()
             }
         }
         .onChange(of: scenePhase) { newPhase in
@@ -162,6 +178,17 @@ struct LCTabView: View {
                 checkLastLaunchError()
                 checkAndSaveBundleId()
                 checkGetTaskAllow()
+            }
+            presentWhatsNewIfNeeded()
+        }
+    }
+
+    private func presentWhatsNewIfNeeded() {
+        guard NotesWhatsNewView.shouldPresent else { return }
+        NotesWhatsNewView.markPresented()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            if !crashReportShow && !errorShow {
+                showWhatsNew = true
             }
         }
     }

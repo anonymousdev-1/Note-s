@@ -27,6 +27,7 @@ struct ModernSettingsView: View {
     @State private var errorInfo = ""
     @State private var successShow = false
     @State private var successInfo = ""
+    @State private var showWhatsNewSheet = false
 
     @StateObject private var certificateImportAlert = YesNoHelper()
     @StateObject private var certificateImportFromBuiltInSideStoreAlert = YesNoHelper()
@@ -272,6 +273,27 @@ struct ModernSettingsView: View {
                             )
                         }
                         .tint(Color(red: 0.96, green: 0.56, blue: 0.06))
+
+                        NavigationLink {
+                            NotesAdvancedSecurityView()
+                        } label: {
+                            HStack {
+                                settingsLabel(
+                                    icon: "lock.shield.fill",
+                                    color: .red,
+                                    title: "Sécurité avancée"
+                                )
+                                Spacer()
+                                if security.failedAttemptsSinceLastUnlock > 0 {
+                                    Text("\(security.failedAttemptsSinceLastUnlock)")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(Color.red, in: Capsule())
+                                }
+                            }
+                        }
                     } header: {
                         Text("Sécurité & Bloc-Notes Local")
                     } footer: {
@@ -429,6 +451,16 @@ struct ModernSettingsView: View {
 
                 // MARK: 4. Interface & Home Screen Customization
                 Section {
+                    NavigationLink {
+                        NotesHomeCustomizationView()
+                    } label: {
+                        settingsLabel(
+                            icon: "square.grid.3x3.square",
+                            color: .orange,
+                            title: "Personnaliser l'écran d'accueil"
+                        )
+                    }
+
                     Picker(selection: $security.wallpaperTheme) {
                         ForEach(NotesWallpaperTheme.allCases) { theme in
                             Text(theme.title).tag(theme)
@@ -487,6 +519,16 @@ struct ModernSettingsView: View {
                     }
 
                     NavigationLink {
+                        NotesStorageCleanerView()
+                    } label: {
+                        settingsLabel(
+                            icon: "sparkles",
+                            color: .pink,
+                            title: "Espace & nettoyage rapide"
+                        )
+                    }
+
+                    NavigationLink {
                         LCDataManagementView()
                     } label: {
                         settingsLabel(
@@ -521,6 +563,16 @@ struct ModernSettingsView: View {
                     }
 
                     Button {
+                        showWhatsNewSheet = true
+                    } label: {
+                        settingsLabel(
+                            icon: "gift.fill",
+                            color: Color(red: 0.98, green: 0.56, blue: 0.06),
+                            title: "Nouveautés de Note's \(NotesWhatsNewView.currentFeatureVersion)"
+                        )
+                    }
+
+                    Button {
                         clearNotifications()
                     } label: {
                         settingsLabel(
@@ -533,7 +585,7 @@ struct ModernSettingsView: View {
                     Text("Stockage & Comportement")
                 } footer: {
                     VStack(spacing: 6) {
-                        Text("Note's v2.0 • Architecture LiveContainer iOS 26")
+                        Text("Note's v\(NotesWhatsNewView.currentFeatureVersion) • Architecture LiveContainer iOS 26")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                         Text(LCUtils.getVersionInfo())
                             .font(.system(size: 11, design: .monospaced))
@@ -566,6 +618,11 @@ struct ModernSettingsView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .sheet(isPresented: $showWhatsNewSheet) {
+            NotesWhatsNewView {
+                showWhatsNewSheet = false
+            }
+        }
         .fullScreenCover(isPresented: $showChangePasscodeModal) {
             ZStack(alignment: .topTrailing) {
                 PasscodeLockView(mode: .changePasscode {

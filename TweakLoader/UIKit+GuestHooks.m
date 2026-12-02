@@ -50,7 +50,10 @@ NSString* findDefaultContainerWithBundleId(NSString* bundleId) {
     NSString* bundleInfoPath = [NSString stringWithFormat:@"%@/Applications/%@/LCAppInfo.plist", appGroupFolder, bundleId];
     NSDictionary* infoDict = [NSDictionary dictionaryWithContentsOfFile:bundleInfoPath];
     if(!infoDict) {
-        NSString* lcDocFolder = [[NSString stringWithUTF8String:getenv("LC_HOME_PATH")] stringByAppendingPathComponent:@"Documents"];
+        const char *lcHomeC = getenv("LC_HOME_PATH");
+        if (!lcHomeC || !lcHomeC[0]) lcHomeC = getenv("HOME");
+        NSString* lcHome = (lcHomeC && lcHomeC[0]) ? [NSString stringWithUTF8String:lcHomeC] : NSHomeDirectory();
+        NSString* lcDocFolder = [lcHome stringByAppendingPathComponent:@"Documents"];
         
         bundleInfoPath = [NSString stringWithFormat:@"%@/Applications/%@/LCAppInfo.plist", lcDocFolder, bundleId];
         infoDict = [NSDictionary dictionaryWithContentsOfFile:bundleInfoPath];
@@ -461,7 +464,7 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
             return LCControlAppURLHandlingStop;
         }
         
-        NSString* containerId = [NSString stringWithUTF8String:getenv("HOME")].lastPathComponent;
+        NSString* containerId = (getenv("HOME") ? [NSString stringWithUTF8String:getenv("HOME")] : NSHomeDirectory()).lastPathComponent;
         if(!containerFolderName) {
             containerFolderName = findDefaultContainerWithBundleId(bundleName);
         }

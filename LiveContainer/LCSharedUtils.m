@@ -7,6 +7,20 @@
 extern NSUserDefaults *lcUserDefaults;
 extern NSString *lcAppUrlScheme;
 extern NSBundle *lcMainBundle;
+#include <dlfcn.h>
+
+// Process-wide flags (environment) so they stay correct whichever LiveContainerShared copy
+// a nested guest's frameworks end up bound to.
+static bool LCIsRunningAsNestedGuest(void) {
+    return getenv("LC_NESTED_GUEST") != NULL;
+}
+
+typedef int (*LCHostLaunchNestedAppFn)(const char *, const char *, const char *, const char *);
+static LCHostLaunchNestedAppFn LCFindHostNestedLauncher(void) {
+    if (!getenv("LC_HOST_SUPPORTS_NESTED")) return NULL;
+    // The host's image is loaded first, so RTLD_DEFAULT resolves to the host's export.
+    return (LCHostLaunchNestedAppFn)dlsym(RTLD_DEFAULT, "LCHostLaunchNestedApp");
+}
 
 NSString* FBSOpenApplicationOptionKeyActivateAsClassic = @"__ActivateAsClassic";
 NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
@@ -57,10 +71,11 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static dispatch_once_t once;
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
-        NSArray* possibleAppGroups = @[
-            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:[self teamIdentifier]],
-            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:[self teamIdentifier]]
-        ];
+        NSString *teamID = [self teamIdentifier];
+        NSArray* possibleAppGroups = teamID.length ? @[
+            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:teamID],
+            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:teamID]
+        ] : @[];
         
         // we prefer app groups with "Apps" in it, which indicate this app group is actually used by the store.
         for (NSString *group in possibleAppGroups) {
@@ -95,6 +110,9 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
         }
         CFErrorRef error = NULL;
         void* taskSelf = SecTaskCreateFromSelf(NULL);
+        if(!taskSelf) {
+            return;
+        }
         CFTypeRef value = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("com.apple.security.application-groups"), &error);
         CFRelease(taskSelf);
         
@@ -102,7 +120,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
             return;
         }
         NSArray* appGroups = (__bridge NSArray *)value;
-        if(appGroups.count > 0) {
+        if([appGroups isKindOfClass:NSArray.class] && appGroups.count > 0 && [appGroups.firstObject isKindOfClass:NSString.class]) {
             appGroupID = [appGroups firstObject];
         }
     });
@@ -123,7 +141,45 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     return [nud objectForKey:@"LCCertificatePassword"];
 }
 
++ (BOOL)isNestedGuest {
+    return LCIsRunningAsNestedGuest();
+}
+
++ (BOOL)nestedHostCanLaunchApps {
+    return LCIsRunningAsNestedGuest() && LCFindHostNestedLauncher() != NULL;
+}
+
++ (NSString *)lcDocumentsPath {
+    const char *home = LCIsRunningAsNestedGuest() ? getenv("HOME") : getenv("LC_HOME_PATH");
+    if (!home) home = getenv("HOME");
+    return [NSString stringWithFormat:@"%s/Documents", home ? home : ""];
+}
+
 + (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode {
+    if (LCIsRunningAsNestedGuest()) {
+        // Never relaunch ourselves in a loop when nested: hand the app over to the host.
+        // The guest UI stores its launch request in the (hooked) standard user defaults.
+        NSUserDefaults *guestDefaults = NSUserDefaults.standardUserDefaults;
+        NSString *selected = [guestDefaults stringForKey:@"selected"];
+        if (selected.length) {
+            NSString *container = [guestDefaults stringForKey:@"selectedContainer"];
+            NSString *launchURL = [guestDefaults stringForKey:@"launchAppUrlScheme"];
+            [guestDefaults removeObjectForKey:@"selected"];
+            [guestDefaults removeObjectForKey:@"selectedContainer"];
+            [guestDefaults removeObjectForKey:@"launchAppUrlScheme"];
+            LCHostLaunchNestedAppFn hostLaunch = LCFindHostNestedLauncher();
+            if (!hostLaunch) {
+                NSLog(@"[LC] nested launch unavailable: host LiveContainer is too old");
+                return NO;
+            }
+            NSString *doc = [self lcDocumentsPath];
+            return hostLaunch(selected.UTF8String, container.UTF8String, doc.UTF8String, launchURL.UTF8String) != 0;
+        }
+    }
+    return [self relaunchToGuestAppWithClassicMode:classicMode];
+}
+
++ (BOOL)relaunchToGuestAppWithClassicMode:(NSUInteger)classicMode {
     void (^completionHandler)(BOOL) = ^(BOOL success) {
         // syscall(SYS_ptrace, PT_DENY_ATTACH, 0, 0, 0);
         __asm__ __volatile__ (
@@ -337,7 +393,7 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 }
 
 + (NSBundle*)findBundleWithBundleId:(NSString*)bundleId isSharedAppOut:(bool*)isSharedAppOut {
-    NSString *docPath = [NSString stringWithFormat:@"%s/Documents", getenv("LC_HOME_PATH")];
+    NSString *docPath = [self lcDocumentsPath];
     
     NSURL *appGroupFolder = nil;
     

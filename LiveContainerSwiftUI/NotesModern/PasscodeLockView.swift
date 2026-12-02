@@ -5,6 +5,7 @@
 //  iOS 26 Circular Glass Passcode Keypad (100% Round Buttons from Frame 0 + Optional No-Passcode Mode)
 //
 
+import Combine
 import SwiftUI
 import UIKit
 
@@ -30,6 +31,9 @@ struct PasscodeLockView: View {
     @State private var statusSubtitle: String = ""
     @State private var shakeOffset: CGFloat = 0
     @State private var didTriggerAutoBiometric = false
+    @State private var now = Date()
+
+    private let lockoutTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private enum SetupStep {
         case verifyCurrent
@@ -44,6 +48,76 @@ struct PasscodeLockView: View {
     ]
 
     var body: some View {
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height && geo.size.height < 600
+            let key = keypadButtonSize(for: geo.size, landscape: landscape)
+            ZStack {
+                backgroundLayer(width: geo.size.width)
+
+                if landscape {
+                    HStack(spacing: 28) {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 6)
+                            headerBlock(compact: true)
+                            lengthPickerBlock
+                            dotsRow
+                            biometricToggleBlock
+                            skipPasscodeButton
+                            Spacer(minLength: 6)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        keypadGrid(size: key)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 12)
+                        headerBlock(compact: geo.size.height < 600)
+                        lengthPickerBlock
+                        dotsRow
+                        biometricToggleBlock
+                        Spacer(minLength: 6)
+                        keypadGrid(size: key)
+                            .padding(.bottom, 16)
+                        skipPasscodeButton
+                        Spacer(minLength: 10)
+                    }
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .onAppear {
+            configureInitialMode()
+        }
+        .onReceive(lockoutTimer) { date in
+            if let until = security.lockoutUntil, until.timeIntervalSince(date) > -2 {
+                now = date
+            }
+        }
+    }
+
+    // MARK: - Adaptive Layout Blocks
+
+    /// Keypad key diameter that fits every device (iPhone SE 1st gen → iPad Pro 13", portrait or landscape).
+    private func keypadButtonSize(for size: CGSize, landscape: Bool) -> CGFloat {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let maxKey: CGFloat = isPad ? 92 : 80
+        let byWidth: CGFloat
+        let byHeight: CGFloat
+        if landscape {
+            byWidth = (size.width / 2 - 24 - 2 * 22) / 3
+            byHeight = (size.height - 32 - 3 * 12) / 4
+        } else {
+            byWidth = (min(size.width, 560) - 48 - 2 * 24) / 3
+            byHeight = (size.height * 0.52 - 3 * 14) / 4
+        }
+        return max(52, min(maxKey, byWidth, byHeight))
+    }
+
+    private func backgroundLayer(width: CGFloat) -> some View {
         ZStack {
             LinearGradient(
                 colors: colorScheme == .dark
@@ -64,169 +138,194 @@ struct PasscodeLockView: View {
 
             Circle()
                 .fill(Color.orange.opacity(colorScheme == .dark ? 0.15 : 0.13))
-                .frame(width: 280, height: 280)
+                .frame(width: min(width * 0.75, 380), height: min(width * 0.75, 380))
                 .blur(radius: 75)
                 .offset(y: -240)
+        }
+    }
 
-            VStack(spacing: 0) {
-                Spacer(minLength: 18)
-
-                // Header
-                VStack(spacing: 10) {
-                    ZStack {
+    private func headerBlock(compact: Bool) -> some View {
+        VStack(spacing: compact ? 6 : 10) {
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
+                    .overlay(
                         Circle()
-                            .fill(.ultraThinMaterial)
-                            .frame(width: 52, height: 52)
-                            .overlay(
-                                Circle()
-                                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
-                            )
-                        Image(systemName: headerIconName)
-                            .font(.system(size: 21, weight: .semibold))
-                            .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
-                    }
+                            .stroke(Color.primary.opacity(0.10), lineWidth: 0.7)
+                    )
+                Image(systemName: isLockedOutNow ? "hourglass" : headerIconName)
+                    .font(.system(size: compact ? 18 : 21, weight: .semibold))
+                    .foregroundColor(Color(red: 0.98, green: 0.56, blue: 0.06))
+            }
 
-                    Text(headerTitle)
-                        .font(.system(size: 21, weight: .bold, design: .rounded))
-                        .foregroundColor(.primary)
+            Text(headerTitle)
+                .font(.system(size: compact ? 19 : 21, weight: .bold, design: .rounded))
+                .foregroundColor(.primary)
+                .multilineTextAlignment(.center)
 
-                    Text(effectiveSubtitle)
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 34)
-                }
+            Text(effectiveSubtitle)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundColor(isLockedOutNow ? .orange : .secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 34)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-                // Length Picker during Setup / Change
-                if isChoosingNewLength {
-                    HStack(spacing: 8) {
-                        ForEach([4, 6, 8], id: \.self) { len in
-                            Button {
-                                UISelectionFeedbackGenerator().selectionChanged()
-                                selectedOnboardingLength = len
-                                digits = ""
-                            } label: {
-                                Text("\(len) chiffres")
-                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        Capsule()
-                                            .fill(selectedOnboardingLength == len
-                                                  ? Color(red: 0.98, green: 0.56, blue: 0.06)
-                                                  : Color.primary.opacity(0.08))
-                                    )
-                                    .foregroundColor(selectedOnboardingLength == len ? .white : .primary)
-                            }
-                        }
-                    }
-                    .padding(.top, 14)
-                }
-
-                // Passcode Dots
-                HStack(spacing: 16) {
-                    ForEach(0..<targetCodeLength, id: \.self) { index in
-                        let filled = index < digits.count
-                        Circle()
-                            .fill(filled ? Color.primary : Color.clear)
-                            .frame(width: 13, height: 13)
-                            .overlay(
-                                Circle()
-                                    .stroke(Color.primary.opacity(filled ? 1.0 : 0.35), lineWidth: 1.5)
-                            )
-                            .scaleEffect(filled ? 1.08 : 1.0)
-                            .animation(.spring(response: 0.22, dampingFraction: 0.65), value: digits.count)
-                    }
-                }
-                .offset(x: shakeOffset)
-                .padding(.vertical, 22)
-
-                if isSettingNewCodeWithBiometricsOption, security.canUseBiometrics() {
-                    Toggle(isOn: $enableBiometricsToggle) {
-                        Label("Activer \(security.biometricTypeString)", systemImage: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid")
-                            .font(.system(size: 13.5, weight: .medium))
-                    }
-                    .tint(Color(red: 0.98, green: 0.56, blue: 0.06))
-                    .padding(.horizontal, 48)
-                    .padding(.bottom, 10)
-                }
-
-                Spacer(minLength: 6)
-
-                // 100% Circular Keypad Grid (Exact 76x76 Circle on Frame 0)
-                VStack(spacing: 14) {
-                    ForEach(0..<keypadRows.count, id: \.self) { rIdx in
-                        HStack(spacing: 24) {
-                            ForEach(keypadRows[rIdx], id: \.digit) { item in
-                                RoundKeypadDigitButton(
-                                    digit: item.digit,
-                                    letters: item.letters
-                                ) {
-                                    handleDigitTap(item.digit)
-                                }
-                            }
-                        }
-                    }
-
-                    HStack(spacing: 24) {
-                        if shouldShowBiometricButton {
-                            RoundKeypadActionButton(
-                                systemImage: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid"
-                            ) {
-                                Task {
-                                    let ok = await security.authenticateWithBiometrics()
-                                    if ok {
-                                        if case .unlockFromDecoy(let cb) = mode { cb() }
-                                        if case .disablePasscodeConfirm(let cb) = mode {
-                                            security.disablePasscodeProtection()
-                                            cb()
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Color.clear.frame(width: 76, height: 76)
-                        }
-
-                        RoundKeypadDigitButton(digit: "0", letters: "") {
-                            handleDigitTap("0")
-                        }
-
-                        if !digits.isEmpty {
-                            RoundKeypadActionButton(systemImage: "delete.left.fill") {
-                                handleDeleteTap()
-                            }
-                        } else {
-                            Color.clear.frame(width: 76, height: 76)
-                        }
-                    }
-                }
-                .padding(.bottom, 16)
-
-                // Option to skip passcode completely during Onboarding!
-                if case .onboardingSetup = mode {
+    @ViewBuilder
+    private var lengthPickerBlock: some View {
+        if isChoosingNewLength {
+            HStack(spacing: 8) {
+                ForEach([4, 6, 8], id: \.self) { len in
                     Button {
-                        security.skipPasscodeAndContinue()
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        selectedOnboardingLength = len
+                        digits = ""
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "lock.open.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("Continuer sans code secret")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        Text("\(len) chiffres")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(selectedOnboardingLength == len
+                                          ? Color(red: 0.98, green: 0.56, blue: 0.06)
+                                          : Color.primary.opacity(0.08))
+                            )
+                            .foregroundColor(selectedOnboardingLength == len ? .white : .primary)
                     }
-                    .padding(.bottom, 16)
                 }
+            }
+            .padding(.top, 14)
+        }
+    }
 
-                Spacer(minLength: 10)
+    private var dotsRow: some View {
+        HStack(spacing: targetCodeLength > 6 ? 12 : 16) {
+            ForEach(0..<targetCodeLength, id: \.self) { index in
+                let filled = index < digits.count
+                Circle()
+                    .fill(filled ? Color.primary : Color.clear)
+                    .frame(width: 13, height: 13)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.primary.opacity(filled ? 1.0 : 0.35), lineWidth: 1.5)
+                    )
+                    .scaleEffect(filled ? 1.08 : 1.0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.65), value: digits.count)
             }
         }
-        .onAppear {
-            configureInitialMode()
+        .offset(x: shakeOffset)
+        .padding(.vertical, 20)
+    }
+
+    @ViewBuilder
+    private var biometricToggleBlock: some View {
+        if isSettingNewCodeWithBiometricsOption, security.canUseBiometrics() {
+            Toggle(isOn: $enableBiometricsToggle) {
+                Label("Activer \(security.biometricTypeString)", systemImage: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid")
+                    .font(.system(size: 13.5, weight: .medium))
+            }
+            .tint(Color(red: 0.98, green: 0.56, blue: 0.06))
+            .frame(maxWidth: 360)
+            .padding(.horizontal, 48)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func keypadGrid(size: CGFloat) -> some View {
+        let hSpacing = max(14, size * 0.30)
+        let vSpacing = max(10, size * 0.18)
+        return VStack(spacing: vSpacing) {
+            ForEach(0..<keypadRows.count, id: \.self) { rIdx in
+                HStack(spacing: hSpacing) {
+                    ForEach(keypadRows[rIdx], id: \.digit) { item in
+                        RoundKeypadDigitButton(
+                            digit: item.digit,
+                            letters: item.letters,
+                            size: size
+                        ) {
+                            handleDigitTap(item.digit)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: hSpacing) {
+                if shouldShowBiometricButton {
+                    RoundKeypadActionButton(
+                        systemImage: security.biometricTypeString == "Touch ID" ? "touchid" : "faceid",
+                        size: size
+                    ) {
+                        Task {
+                            let ok = await security.authenticateWithBiometrics()
+                            if ok {
+                                if case .unlockFromDecoy(let cb) = mode { cb() }
+                                if case .disablePasscodeConfirm(let cb) = mode {
+                                    security.disablePasscodeProtection()
+                                    cb()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Color.clear.frame(width: size, height: size)
+                }
+
+                RoundKeypadDigitButton(digit: "0", letters: "", size: size) {
+                    handleDigitTap("0")
+                }
+
+                if !digits.isEmpty {
+                    RoundKeypadActionButton(systemImage: "delete.left.fill", size: size) {
+                        handleDeleteTap()
+                    }
+                } else {
+                    Color.clear.frame(width: size, height: size)
+                }
+            }
+        }
+        .opacity(isLockedOutNow ? 0.45 : 1.0)
+        .allowsHitTesting(!isLockedOutNow)
+    }
+
+    @ViewBuilder
+    private var skipPasscodeButton: some View {
+        // Option to skip passcode completely during Onboarding!
+        if case .onboardingSetup = mode {
+            Button {
+                security.skipPasscodeAndContinue()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.open.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Continuer sans code secret")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                }
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .padding(.bottom, 16)
+        }
+    }
+
+    /// True when the escalating lockout applies to the current mode.
+    private var isLockedOutNow: Bool {
+        guard modeVerifiesExistingCode else { return false }
+        return security.lockoutRemaining(at: now) > 0
+    }
+
+    private var modeVerifiesExistingCode: Bool {
+        switch mode {
+        case .standardLock, .unlockFromDecoy, .disablePasscodeConfirm:
+            return true
+        case .changePasscode:
+            return setupStep == .verifyCurrent
+        default:
+            return false
         }
     }
 
@@ -305,6 +404,14 @@ struct PasscodeLockView: View {
     }
 
     private var effectiveSubtitle: String {
+        if isLockedOutNow {
+            let remaining = security.lockoutRemaining(at: now)
+            if remaining >= 60 {
+                let minutes = (remaining + 59) / 60
+                return "Trop de tentatives. Réessayez dans \(minutes) min."
+            }
+            return "Trop de tentatives. Réessayez dans \(remaining) s."
+        }
         if !statusSubtitle.isEmpty { return statusSubtitle }
         switch mode {
         case .onboardingSetup:
@@ -360,6 +467,11 @@ struct PasscodeLockView: View {
     }
 
     private func handleDigitTap(_ digit: String) {
+        if isLockedOutNow {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            triggerShake()
+            return
+        }
         guard digits.count < targetCodeLength else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         statusSubtitle = ""
@@ -436,9 +548,12 @@ struct PasscodeLockView: View {
 
         case .disablePasscodeConfirm(let onDisabled):
             if security.verifyPasscode(code) {
+                security.registerSuccessfulUnlock()
                 security.disablePasscodeProtection()
                 onDisabled()
             } else {
+                security.registerFailedAttempt()
+                now = Date()
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 triggerShake()
                 digits = ""
@@ -449,9 +564,12 @@ struct PasscodeLockView: View {
             switch setupStep {
             case .verifyCurrent:
                 if security.verifyPasscode(code) {
+                    security.registerSuccessfulUnlock()
                     digits = ""
                     withAnimation { setupStep = .chooseLengthAndCode }
                 } else {
+                    security.registerFailedAttempt()
+                    now = Date()
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
                     triggerShake()
                     digits = ""
@@ -479,6 +597,7 @@ struct PasscodeLockView: View {
             let unlocked = security.evaluateKeypadSubmission(code)
             if !unlocked {
                 digits = ""
+                now = Date()
                 if !security.wrongCodeOpensDecoy {
                     triggerShake()
                     statusSubtitle = "Code incorrect"
@@ -487,9 +606,12 @@ struct PasscodeLockView: View {
 
         case .unlockFromDecoy(let onUnlocked):
             if security.verifyPasscode(code) {
+                security.registerSuccessfulUnlock()
                 security.unlockFromDecoy()
                 onUnlocked()
             } else {
+                security.registerFailedAttempt()
+                now = Date()
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 triggerShake()
                 digits = ""
@@ -504,23 +626,24 @@ struct PasscodeLockView: View {
 private struct RoundKeypadDigitButton: View {
     let digit: String
     let letters: String
+    var size: CGFloat = 76
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 0) {
                 Text(digit)
-                    .font(.system(size: 32, weight: .regular, design: .rounded))
+                    .font(.system(size: size * 0.42, weight: .regular, design: .rounded))
                     .foregroundColor(.primary)
                 if !letters.isEmpty {
                     Text(letters)
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(1.6)
+                        .font(.system(size: max(7.5, size * 0.125), weight: .bold))
+                        .tracking(size < 64 ? 1.0 : 1.6)
                         .foregroundColor(.secondary)
                         .padding(.top, -2)
                 }
             }
-            .frame(width: 76, height: 76)
+            .frame(width: size, height: size)
             .background(.ultraThinMaterial, in: Circle())
             .overlay(
                 Circle()
@@ -545,14 +668,15 @@ private struct RoundKeypadDigitButton: View {
 
 private struct RoundKeypadActionButton: View {
     let systemImage: String
+    var size: CGFloat = 76
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 23, weight: .medium))
+                .font(.system(size: size * 0.30, weight: .medium))
                 .foregroundColor(.primary)
-                .frame(width: 76, height: 76)
+                .frame(width: size, height: size)
                 .background(Color.primary.opacity(0.05), in: Circle())
                 .clipShape(Circle())
                 .contentShape(Circle())

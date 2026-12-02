@@ -118,9 +118,9 @@ private struct LocalNotesFoldersHomeView: View {
 
     @State private var folderSearchText = ""
 
+    // Adaptive: 2 columns on every iPhone (SE included), more on iPad.
     private let bentoColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
+        GridItem(.adaptive(minimum: 128, maximum: 320), spacing: 12)
     ]
 
     var body: some View {
@@ -525,9 +525,9 @@ private struct LocalNotesCollectionView: View {
     @State private var moveTargetNoteID: UUID? = nil
     @State private var showMoveFolderDialog = false
 
+    // Adaptive gallery: 2 columns on iPhone, 3–6 on iPad depending on the width.
     private let galleryColumns = [
-        GridItem(.flexible(), spacing: 14),
-        GridItem(.flexible(), spacing: 14)
+        GridItem(.adaptive(minimum: 132, maximum: 280), spacing: 14)
     ]
 
     private var filteredNotes: [LocalNoteItem] {
@@ -995,6 +995,8 @@ struct LocalNoteEditorView: View {
     @State private var draftBody: String = ""
     @State private var paperStyle: LocalNotePaperStyle = .plain
     @State private var didLoad = false
+    @State private var showShareSheet = false
+    @State private var duplicatedToast = false
 
     @FocusState private var focusedField: EditorField?
 
@@ -1005,6 +1007,12 @@ struct LocalNoteEditorView: View {
 
     private var currentNote: LocalNoteItem? {
         store.notes.first(where: { $0.id == noteID })
+    }
+
+    private var shareableText: String {
+        let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { return draftBody }
+        return draftBody.isEmpty ? title : "\(title)\n\n\(draftBody)"
     }
 
     var body: some View {
@@ -1174,6 +1182,35 @@ struct LocalNoteEditorView: View {
                                 Label("Copier la note", systemImage: "doc.on.doc")
                             }
 
+                            Button {
+                                showShareSheet = true
+                            } label: {
+                                Label("Partager…", systemImage: "square.and.arrow.up")
+                            }
+
+                            Button {
+                                let copyTitle = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    ? "Copie"
+                                    : "\(draftTitle) (copie)"
+                                _ = store.createNote(in: note.folderID, title: copyTitle, initialText: draftBody)
+                                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                                duplicatedToast = true
+                            } label: {
+                                Label("Dupliquer", systemImage: "plus.square.on.square")
+                            }
+
+                            Button {
+                                let formatter = DateFormatter()
+                                formatter.locale = Locale(identifier: "fr_FR")
+                                formatter.dateStyle = .full
+                                formatter.timeStyle = .short
+                                let stamp = formatter.string(from: Date())
+                                draftBody = draftBody.isEmpty ? stamp : draftBody + "\n" + stamp
+                                store.updateNote(id: noteID, title: draftTitle, content: draftBody)
+                            } label: {
+                                Label("Insérer la date et l'heure", systemImage: "calendar.badge.clock")
+                            }
+
                             Button(role: .destructive) {
                                 store.softDeleteNote(id: note.id)
                                 onDismissEditor()
@@ -1195,6 +1232,14 @@ struct LocalNoteEditorView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showShareSheet) {
+            ActivityViewController(activityItems: [shareableText])
+        }
+        .alert("Note dupliquée", isPresented: $duplicatedToast) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Une copie a été ajoutée dans le même dossier.")
         }
         .onAppear {
             if !didLoad {

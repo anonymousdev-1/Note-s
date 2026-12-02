@@ -6,6 +6,8 @@
 + (NSURL*) appGroupPath;
 + (NSString *)certificatePassword;
 + (BOOL)launchToGuestAppWithClassicMode:(NSUInteger)classicMode;
+/// Relaunches this LiveContainer process into the guest stored in "selected" (no nested routing).
++ (BOOL)relaunchToGuestAppWithClassicMode:(NSUInteger)classicMode;
 + (BOOL)launchToGuestAppWithURL:(NSURL *)url;
 + (void)setWebPageUrlForNextLaunch:(NSString*)urlString;
 + (BOOL)isLCSchemeInUse:(NSString*)lc;
@@ -17,4 +19,10 @@
 + (NSString*)findDefaultContainerWithBundleId:(NSString*)bundleId;
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes;
 + (NSArray<NSString*>*)lcUrlSchemes;
+/// YES when this LiveContainer runs as a guest inside another LiveContainer (e.g. Calculatrice inside Note's).
++ (BOOL)isNestedGuest;
+/// YES when the host LiveContainer can launch our apps directly (Note's 2.1+).
++ (BOOL)nestedHostCanLaunchApps;
+/// Documents folder of this LiveContainer (guest container when nested).
++ (NSString *)lcDocumentsPath;
 @end

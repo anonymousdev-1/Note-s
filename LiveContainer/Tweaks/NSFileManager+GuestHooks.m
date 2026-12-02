@@ -42,17 +42,36 @@ void NSFMGuestHooksInit(void) {
 @implementation NSFileManager(LiveContainerHooks)
 
 - (nullable NSURL *)hook_containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
-    if([groupIdentifier isEqualToString:[NSClassFromString(@"LCSharedUtils") appGroupID]]) {
-        return [NSURL fileURLWithPath: NSUserDefaults.lcAppGroupPath];
+    // Note's / Calculatrice : robust against nested LiveContainer guests.
+    // A guest that is itself a LiveContainer loads a second LiveContainerShared whose
+    // NSUserDefaults(LiveContainer) category could shadow ours, so we read this image's
+    // own global directly and never pass a nil path to -[NSURL initFileURLWithPath:].
+    extern NSString *lcAppGroupPath;
+    NSString *ownAppGroupPath = lcAppGroupPath;
+    if (groupIdentifier.length == 0) {
+        return [self hook_containerURLForSecurityApplicationGroupIdentifier:groupIdentifier];
     }
-    NSURL *result;
+    NSString *hostGroupID = [LCSharedUtils appGroupID];
+    if (hostGroupID.length && [groupIdentifier isEqualToString:hostGroupID] && ownAppGroupPath.length) {
+        return [NSURL fileURLWithPath:ownAppGroupPath];
+    }
+    NSURL *result = nil;
+    const char *lcHome = getenv("LC_HOME_PATH");
+    const char *home = getenv("HOME");
     if(isolateAppGroup) {
-        NSString *homePath = extensionParentContainerPath ?: @(getenv("HOME"));
-        result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/LCAppGroup/%@", homePath, groupIdentifier]];
-    } else if (NSUserDefaults.lcAppGroupPath){
-        result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/LiveContainer/Data/AppGroup/%@", NSUserDefaults.lcAppGroupPath, groupIdentifier]];
-    } else {
-        result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%s/Documents/Data/AppGroup/%@", getenv("LC_HOME_PATH"), groupIdentifier]];
+        NSString *homePath = extensionParentContainerPath ?: (home ? @(home) : nil);
+        if (homePath.length) {
+            result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/LCAppGroup/%@", homePath, groupIdentifier]];
+        }
+    } else if (ownAppGroupPath.length){
+        result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%@/LiveContainer/Data/AppGroup/%@", ownAppGroupPath, groupIdentifier]];
+    } else if (lcHome) {
+        result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%s/Documents/Data/AppGroup/%@", lcHome, groupIdentifier]];
+    } else if (home) {
+        result = [NSURL fileURLWithPath:[NSString stringWithFormat:@"%s/Documents/Data/AppGroup/%@", home, groupIdentifier]];
+    }
+    if (!result) {
+        return nil;
     }
     [NSFileManager.defaultManager createDirectoryAtURL:[result URLByAppendingPathComponent:@"Library/Caches"] withIntermediateDirectories:YES attributes:nil error:nil];
     return result;

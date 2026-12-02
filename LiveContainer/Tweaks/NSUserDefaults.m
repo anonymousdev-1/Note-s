@@ -28,7 +28,8 @@ NSURL* appContainerURL = 0;
 NSString* appContainerPath = 0;
 
 void NUDGuestHooksInit(void) {
-    appContainerPath = [NSString stringWithUTF8String:getenv("HOME")];
+    const char *homeC = getenv("HOME");
+    appContainerPath = (homeC && homeC[0]) ? [NSString stringWithUTF8String:homeC] : NSHomeDirectory();
     appContainerURL = [NSURL URLWithString:appContainerPath];
     
 #pragma clang diagnostic push
