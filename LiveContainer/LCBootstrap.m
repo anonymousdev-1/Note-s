@@ -787,11 +787,32 @@ int LCHostLaunchNestedApp(const char *bundleFolderName, const char *containerFol
     }
 }
 
+// Snapshot of the host certificate taken at startup, BEFORE the guest's NSUserDefaults hooks
+// redirect every preference read into the guest container.
+static NSData *lcHostCertSnapshotData = nil;
+static NSString *lcHostCertSnapshotPassword = nil;
+static void LCSnapshotHostCertificate(void) {
+    @try {
+        NSDictionary *pair = [LCSharedUtils certificatePair];
+        if ([pair[@"data"] isKindOfClass:NSData.class] && [pair[@"password"] isKindOfClass:NSString.class]) {
+            lcHostCertSnapshotData = pair[@"data"];
+            lcHostCertSnapshotPassword = pair[@"password"];
+        }
+    } @catch (NSException *e) {}
+    if (lcAppGroupPath.length) {
+        setenv("LC_HOST_APPGROUP_PATH", lcAppGroupPath.fileSystemRepresentation, 1);
+    }
+}
+
 // Lets a nested guest read the host's JIT-less certificate (its own app-group defaults are
 // redirected into its container by the host's NSUserDefaults hooks).
 __attribute__((visibility("default"))) __attribute__((used))
 CFTypeRef LCHostCopySharedDefaultsValue(const char *key) {
     if (!key || !key[0]) return NULL;
+    if (lcHostCertSnapshotData && lcHostCertSnapshotPassword) {
+        if (strcmp(key, "LCCertificateData") == 0) return CFBridgingRetain(lcHostCertSnapshotData);
+        if (strcmp(key, "LCCertificatePassword") == 0) return CFBridgingRetain(lcHostCertSnapshotPassword);
+    }
     @try {
         id value = [lcSharedDefaults objectForKey:@(key)];
         if (!value) {
@@ -917,6 +938,7 @@ int LiveContainerMain(int argc, char *argv[]) {
     // Tell LiveContainer-based guests (Calculatrice…) that this host can launch their apps.
     setenv("LC_HOST_SUPPORTS_NESTED", "1", 1);
     unsetenv("LC_NESTED_GUEST");
+    LCSnapshotHostCertificate();
 
     NSString *selectedApp = [lcUserDefaults stringForKey:@"selected"];
     NSString *selectedContainer = [lcUserDefaults stringForKey:@"selectedContainer"];

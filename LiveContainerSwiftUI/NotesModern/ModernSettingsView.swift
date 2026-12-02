@@ -21,6 +21,7 @@ struct ModernSettingsView: View {
     @State private var isViewAppeared = false
 
     @State private var showChangePasscodeModal = false
+    @State private var showOriginalLCSettings = false
     @State private var showEnablePasscodeModal = false
     @State private var showDisablePasscodeModal = false
     @State private var errorShow = false
@@ -548,6 +549,21 @@ struct ModernSettingsView: View {
                             color: .blue,
                             title: "Données & Sauvegardes"
                         )
+                    }
+
+                    Button {
+                        showOriginalLCSettings = true
+                    } label: {
+                        settingsLabel(
+                            icon: "gearshape.2.fill",
+                            color: .gray,
+                            title: "Tous les réglages LiveContainer"
+                        )
+                    }
+                    .foregroundColor(.primary)
+                    .sheet(isPresented: $showOriginalLCSettings) {
+                        LCSettingsView()
+                            .environmentObject(sharedModel)
                     }
 
                     Toggle(isOn: $silentSwitchApp) {
