@@ -639,6 +639,9 @@ struct ModernSettingsView: View {
                         }
                     }
                 }
+
+                // Tout en bas : soutien Ko-fi + GitHub
+                SupportLinksSection()
             }
             .listStyle(.insetGrouped)
             .notesHideScrollBackground()
