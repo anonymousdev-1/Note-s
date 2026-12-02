@@ -1,8 +1,6 @@
 name: Build Note's IPA
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -35,8 +33,8 @@ jobs:
           set -o pipefail
           xcodebuild archive \
             -archivePath "archive" \
-            -scheme "LiveContainer" \
-            -project "LiveContainer.xcodeproj" \
+            -scheme "Note-s" \
+            -project "Note-s.xcodeproj" \
             -sdk iphoneos \
             -arch arm64 \
             -configuration Release \

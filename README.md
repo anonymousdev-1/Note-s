@@ -189,7 +189,7 @@ Requirements: macOS with **Xcode 26** (iOS 26 SDK for Liquid Glass).
 git clone https://github.com/anonymousdev-1/Note-s.git
 cd Note-s
 .github/prepare_dependencies.sh      # OpenSSL & dependencies
-xcodebuild -project LiveContainer.xcodeproj -scheme LiveContainer \
+xcodebuild -project Note-s.xcodeproj -scheme Note-s \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO
 ```
 The GitHub Actions workflow `.github/workflows/build.yml` produces an unsigned `Notes.ipa` on every run.
@@ -351,7 +351,7 @@ Prérequis : macOS avec **Xcode 26** (SDK iOS 26 pour Liquid Glass).
 git clone https://github.com/anonymousdev-1/Note-s.git
 cd Note-s
 .github/prepare_dependencies.sh      # OpenSSL & dépendances
-xcodebuild -project LiveContainer.xcodeproj -scheme LiveContainer \
+xcodebuild -project Note-s.xcodeproj -scheme Note-s \
   -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO
 ```
 Le workflow GitHub Actions `.github/workflows/build.yml` produit une `Notes.ipa` non signée à chaque exécution.
