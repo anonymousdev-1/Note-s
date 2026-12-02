@@ -43,7 +43,7 @@ jobs:
           agent-sim --help > results/help.txt 2>&1 || true
           LIST="${{ github.event.inputs.ipas }}"
           if [ -z "$LIST" ]; then
-            LIST="com.anonymousdev-1.calcul-ette=https://github.com/lozegerard28-droid/unusable_app/releases/download/v4.4.3-beta/calculette_V44_3_beta.ipa;com.anonymousdev-1.note-s=https://github.com/lozegerard28-droid/notes_app/releases/download/v2.2.1/Notes.ipa;com.anonymousdev-1.calculette-vault=https://github.com/lozegerard28-droid/calc_vault/releases/download/v1.2.2/Calculatrice.ipa"
+            LIST="com.anonymousdev-1.calcul-ette=https://github.com/anonymousdev-1/calcul-ette/releases/download/v4.4.4-beta/calculette_V44_4_beta.ipa;com.anonymousdev-1.note-s=https://github.com/anonymousdev-1/Note-s/releases/latest/download/Notes.ipa;com.anonymousdev-1.calculette-vault=https://github.com/anonymousdev-1/calculette_vault/releases/latest/download/Calculatrice.ipa"
           fi
           IFS=';' read -ra ITEMS <<< "$LIST"
           for ITEM in "${ITEMS[@]}"; do
