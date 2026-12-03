@@ -283,6 +283,16 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
                                   NSString *statePath,
                                   NSProgress *progress,
                                   BOOL *resumed) {
+    return LCArchiveDirectoriesResumableCancellable(sourceURLs, prefixes, outputPath, statePath, progress, resumed, NULL);
+}
+
+int LCArchiveDirectoriesResumableCancellable(NSArray<NSURL*> *sourceURLs,
+                                             NSArray<NSString*> *prefixes,
+                                             NSString *outputPath,
+                                             NSString *statePath,
+                                             NSProgress *progress,
+                                             BOOL *resumed,
+                                             BOOL (^checkCancelled)(void)) {
     if (sourceURLs.count == 0) return 1;
     NSFileManager *fm = NSFileManager.defaultManager;
 
@@ -380,6 +390,12 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
             // Already archived in a previous run: skip it.
             if ([completed containsObject:entryName]) continue;
 
+            if (checkCancelled && checkCancelled()) {
+                status = 2;
+                *stopOuter = YES;
+                break;
+            }
+
             struct archive_entry *entry = archive_entry_new();
             archive_entry_set_pathname(entry, entryName.fileSystemRepresentation);
             archive_entry_set_mtime(entry, (time_t)[[NSDate date] timeIntervalSince1970], 0);
@@ -457,6 +473,15 @@ int extractResumable(NSString *fileToExtract,
                      NSProgress *progress,
                      NSString *statePath,
                      BOOL *resumed) {
+    return extractResumableCancellable(fileToExtract, extractionPath, progress, statePath, resumed, NULL);
+}
+
+int extractResumableCancellable(NSString *fileToExtract,
+                                NSString *extractionPath,
+                                NSProgress *progress,
+                                NSString *statePath,
+                                BOOL *resumed,
+                                BOOL (^checkCancelled)(void)) {
     struct archive *a;
     struct archive *ext;
     struct archive_entry *entry;
@@ -527,6 +552,17 @@ int extractResumable(NSString *fileToExtract,
         if (entryName.length > 0 && [completed containsObject:entryName]) {
             archive_read_data_skip(a);
             continue;
+        }
+
+        if (checkCancelled && checkCancelled()) {
+            LCWriteProgressState(statePath, 0,
+                                 progress ? progress.completedUnitCount : 0,
+                                 [completed allObjects]);
+            archive_read_close(a);
+            archive_read_free(a);
+            archive_write_close(ext);
+            archive_write_free(ext);
+            return 2;
         }
 
         NSString *fullOutputPath = [extractionPath stringByAppendingPathComponent:entryName];

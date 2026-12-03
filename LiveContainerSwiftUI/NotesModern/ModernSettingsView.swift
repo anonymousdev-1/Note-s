@@ -640,6 +640,9 @@ struct ModernSettingsView: View {
                     }
                 }
 
+                // Icône de l'app au choix
+                NotesAppIconPickerSection()
+
                 // Sauvegarde / restauration de toutes les données
                 LCDataTransferSection()
 

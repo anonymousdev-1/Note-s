@@ -528,7 +528,7 @@ struct NotesWallpaperImageView: View {
 // MARK: - "Nouveautés" Sheet
 
 struct NotesWhatsNewView: View {
-    static let currentFeatureVersion = "2.3"
+    static let currentFeatureVersion = "2.4"
     private static let key = "NotesWhatsNew_SeenVersion"
 
     static var shouldPresent: Bool {
@@ -550,16 +550,14 @@ struct NotesWhatsNewView: View {
     }
 
     private let features: [Feature] = [
-        Feature(icon: "square.and.arrow.up.on.square.fill", color: .orange, title: "Export / Import de toutes les données",
-                detail: "Sauvegardez tout (notes, réglages, apps invitées) dans un seul fichier, et restaurez-le dans l'autre version de l'app, même avec un bundle différent."),
-        Feature(icon: "folder.fill.badge.gearshape", color: .blue, title: "Enregistrement automatique",
-                detail: "Les sauvegardes sont enregistrées d'office dans le dossier « Sauvegardes » de l'app, visible dans l'app Fichiers. Plus besoin de la feuille de partage."),
-        Feature(icon: "arrow.clockwise.circle.fill", color: .green, title: "Reprise automatique",
-                detail: "App fermée ou erreur en pleine sauvegarde ? L'opération reprend toute seule au prochain lancement de l'app."),
-        Feature(icon: "bolt.fill", color: .yellow, title: "Export et import bien plus rapides",
-                detail: "Fin de la compression inutile et des doublons : ce qui prenait une demi-heure prend maintenant quelques minutes."),
-        Feature(icon: "speedometer", color: .pink, title: "Progression en direct",
-                detail: "Un pourcentage et une barre de progression s'affichent pendant l'export et l'import.")
+        Feature(icon: "paintbrush.pointed.fill", color: .orange, title: "Icône au choix",
+                detail: "Changez la couleur du chapeau de Note's dans Réglages › Icône de l'app : rouge, bleu, vert, violet, rose ou noir. L'icône du springboard change immédiatement."),
+        Feature(icon: "xmark.circle.fill", color: .red, title: "Bouton Annuler",
+                detail: "Export ou import en cours ? Un bouton Annuler apparaît pendant l'opération et l'arrête proprement."),
+        Feature(icon: "folder.fill", color: .blue, title: "Import direct depuis Fichiers",
+                detail: "Le bouton Importer ouvre directement l'app Fichiers : sélectionnez n'importe quelle sauvegarde, sans étape inutile."),
+        Feature(icon: "arrow.triangle.2.circlepath", color: .green, title: "Import depuis l'autre app en un tap",
+                detail: "La sauvegarde de l'autre version de l'app est partagée automatiquement : un seul bouton l'importe, sans manipulation.")
     ]
 
     var body: some View {

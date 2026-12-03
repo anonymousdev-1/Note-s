@@ -29,9 +29,21 @@ final class LCDataTransferEngine: ObservableObject {
     @Published var progressFraction: Double?
     @Published var lastMessage: String?
     @Published var lastMessageIsError = false
+    @Published var cancelRequested = false
 
+    /// Set from the UI to ask the running operation to stop as soon as possible.
+    private var cancelled = false
     private var liveProgress: Progress?
     private var pollTimer: Timer?
+
+    func cancelOperation() {
+        guard busy else { return }
+        cancelled = true
+        cancelRequested = true
+        operationLabel += " — annulation…"
+    }
+
+    private var isCancelled: Bool { cancelled }
 
     var backupDir: URL {
         LCPath.docPath.appendingPathComponent(Self.backupFolderName, isDirectory: true)
@@ -139,6 +151,8 @@ final class LCDataTransferEngine: ObservableObject {
     @discardableResult
     private func beginOperation(label: String, type: String, dest: URL?) -> URL {
         busy = true
+        cancelled = false
+        cancelRequested = false
         operationLabel = label
         progressFraction = 0
         lastMessage = nil
@@ -176,12 +190,20 @@ final class LCDataTransferEngine: ObservableObject {
                 let progress = Progress(totalUnitCount: max(total, 1))
                 DispatchQueue.main.async { self.liveProgress = progress }
                 let sources: [URL] = [LCPath.docPath, LCPath.lcGroupDocPath]
-                let rc = LCArchiveDirectoriesResumable(sources,
-                                                       ["Documents", "Group/Documents"],
-                                                       dest.path,
-                                                       self.exportStateURL.path,
-                                                       progress,
-                                                       nil)
+                let rc = LCArchiveDirectoriesResumableCancellable(sources,
+                                                                  ["Documents", "Group/Documents"],
+                                                                  dest.path,
+                                                                  self.exportStateURL.path,
+                                                                  progress,
+                                                                  nil,
+                                                                  { self.isCancelled })
+                if rc == 2 {
+                    DispatchQueue.main.async {
+                        self.finishOperation(success: false, outputPath: dest,
+                                             successMessage: "", errorText: nil, wasCancelled: true)
+                    }
+                    return
+                }
                 if rc != 0 {
                     errorText = "La création de la sauvegarde a échoué."
                 } else {
@@ -258,11 +280,19 @@ final class LCDataTransferEngine: ObservableObject {
                 let progress = Progress()
                 DispatchQueue.main.async { self.liveProgress = progress }
                 DispatchQueue.main.async { self.operationLabel = "Import — extraction" }
-                let rc = extractResumable(staging.path,
-                                          self.extractDirURL.path,
-                                          progress,
-                                          self.importStateURL.path,
-                                          nil)
+                let rc = extractResumableCancellable(staging.path,
+                                                     self.extractDirURL.path,
+                                                     progress,
+                                                     self.importStateURL.path,
+                                                     nil,
+                                                     { self.isCancelled })
+                if rc == 2 {
+                    DispatchQueue.main.async {
+                        self.finishOperation(success: false, outputPath: nil,
+                                             successMessage: "", errorText: nil, wasCancelled: true)
+                    }
+                    return
+                }
                 guard rc == 0 else {
                     throw NSError(domain: "LCDataTransfer", code: 1,
                                   userInfo: [NSLocalizedDescriptionKey: "Lecture de l'archive impossible (fichier invalide ?)."])
@@ -280,6 +310,13 @@ final class LCDataTransferEngine: ObservableObject {
                     ("Group/Documents", LCPath.lcGroupDocPath),
                 ]
                 for (prefix, destination) in targets {
+                    if self.isCancelled {
+                        DispatchQueue.main.async {
+                            self.finishOperation(success: false, outputPath: nil,
+                                                 successMessage: "", errorText: nil, wasCancelled: true)
+                        }
+                        return
+                    }
                     if merged.contains(prefix) { continue }
                     let srcDir = self.extractDirURL.appendingPathComponent(prefix, isDirectory: true)
                     var isDir: ObjCBool = false
@@ -315,8 +352,20 @@ final class LCDataTransferEngine: ObservableObject {
     private func finishOperation(success: Bool,
                                  outputPath: URL?,
                                  successMessage: String,
-                                 errorText: String?) {
+                                 errorText: String?,
+                                 wasCancelled: Bool = false) {
         stopPolling()
+        if wasCancelled {
+            // Deliberate cancel: drop the operation state and partial artifacts
+            // so nothing auto-resumes at the next launch.
+            clearOperationArtifacts()
+            if let outputPath { try? FileManager.default.removeItem(at: outputPath) }
+            liveProgress = nil
+            busy = false
+            lastMessageIsError = false
+            lastMessage = "Opération annulée."
+            return
+        }
         if success {
             progressFraction = 1
             clearOperationArtifacts()
@@ -476,7 +525,6 @@ final class LCDataTransferEngine: ObservableObject {
 struct LCDataTransferSection: View {
     @ObservedObject private var engine = LCDataTransferEngine.shared
 
-    @State private var confirmImport = false
     @State private var confirmSharedImport = false
     @State private var sharedCandidate: URL?
     @State private var importing = false
@@ -486,6 +534,7 @@ struct LCDataTransferSection: View {
 
     var body: some View {
         Section("Données") {
+
             Button {
                 engine.startExport()
             } label: {
@@ -494,9 +543,9 @@ struct LCDataTransferSection: View {
             .disabled(engine.busy)
 
             Button {
-                confirmImport = true
+                importing = true
             } label: {
-                Label("Importer des données", systemImage: "square.and.arrow.down")
+                Label("Importer depuis Fichiers", systemImage: "square.and.arrow.down")
             }
             .disabled(engine.busy)
 
@@ -524,6 +573,12 @@ struct LCDataTransferSection: View {
                     if let fraction = engine.progressFraction {
                         ProgressView(value: min(max(fraction, 0), 1))
                     }
+                    Button(role: .destructive) {
+                        engine.cancelOperation()
+                    } label: {
+                        Label("Annuler", systemImage: "xmark.circle")
+                            .font(.footnote)
+                    }
                 }
             }
         }
@@ -542,14 +597,6 @@ struct LCDataTransferSection: View {
             } else {
                 successShow = true
             }
-        }
-        .alert("Importer des données ?", isPresented: $confirmImport) {
-            Button("Importer") {
-                importing = true
-            }
-            Button("Annuler", role: .cancel) {}
-        } message: {
-            Text("Le contenu de la sauvegarde sera fusionné avec les données actuelles de l'app (notes, réglages, apps invitées). Les fichiers existants portant le même nom seront remplacés.")
         }
         .alert("Importer depuis l'autre app ?", isPresented: $confirmSharedImport) {
             Button("Importer") {

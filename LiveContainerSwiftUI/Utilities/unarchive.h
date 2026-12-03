@@ -22,6 +22,16 @@ extern int LCArchiveDirectoriesResumable(NSArray<NSURL*>* _Nonnull sourceURLs,
                                          NSProgress* _Nullable progress,
                                          BOOL* _Nullable resumed);
 
+/// Same, but checks `checkCancelled` before each entry: when it returns YES,
+/// the function saves progress and returns 2 (cancelled cleanly).
+extern int LCArchiveDirectoriesResumableCancellable(NSArray<NSURL*>* _Nonnull sourceURLs,
+                                                    NSArray<NSString*>* _Nonnull prefixes,
+                                                    NSString* _Nonnull outputPath,
+                                                    NSString* _Nonnull statePath,
+                                                    NSProgress* _Nullable progress,
+                                                    BOOL* _Nullable resumed,
+                                                    BOOL (^_Nullable checkCancelled)(void));
+
 /// Same as extract(), but resumable: completed entry names are persisted to
 /// `statePath` and skipped on a subsequent call. Returns 0 on success.
 extern int extractResumable(NSString* _Nonnull fileToExtract,
@@ -29,3 +39,11 @@ extern int extractResumable(NSString* _Nonnull fileToExtract,
                             NSProgress* _Nullable progress,
                             NSString* _Nonnull statePath,
                             BOOL* _Nullable resumed);
+
+/// Same, but checks `checkCancelled` between entries: returns 2 (cancelled cleanly).
+extern int extractResumableCancellable(NSString* _Nonnull fileToExtract,
+                                       NSString* _Nonnull extractionPath,
+                                       NSProgress* _Nullable progress,
+                                       NSString* _Nonnull statePath,
+                                       BOOL* _Nullable resumed,
+                                       BOOL (^_Nullable checkCancelled)(void));
