@@ -87,7 +87,7 @@ struct LCDataTransferSection: View {
             do {
                 try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
                 archiveURL = tmpDir.appendingPathComponent("Notes-Sauvegarde-\(Self.backupStamp()).zip")
-                let sources: [NSURL] = [LCPath.docPath as NSURL, LCPath.lcGroupDocPath as NSURL]
+                let sources: [URL] = [LCPath.docPath, LCPath.lcGroupDocPath]
                 let rc = LCArchiveDirectories(sources,
                                               ["Documents", "Group/Documents"],
                                               archiveURL!.path,
