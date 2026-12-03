@@ -82,7 +82,7 @@ jobs:
           # Remove SideStoreSupport.framework for standalone IPA packaging
           rm -rf Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework
 
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${{ matrix.display_name }}" Payload/LiveContainer.app/Info.plist
+          plutil -replace CFBundleDisplayName -string '${{ matrix.display_name }}' Payload/LiveContainer.app/Info.plist
 
           echo "=== Verifying Built Bundle Info.plist ==="
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" Payload/LiveContainer.app/Info.plist
