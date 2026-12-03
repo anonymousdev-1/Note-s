@@ -8,8 +8,20 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Compile Note's (iOS 26 / arm64)
+    name: Compile ${{ matrix.name }} (iOS 26 / arm64)
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Note's (nouveau bundle)"
+            artifact: Notes-IPA
+            ipa: Notes.ipa
+            id_override: ""
+          - name: "Note's (bundle LiveContainer)"
+            artifact: Notes-LiveContainer-IPA
+            ipa: Notes-LiveContainer.ipa
+            id_override: "LIVECONTAINER_BUNDLE_IDENTIFIER=com.kdt.livecontainer"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -42,11 +54,12 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ${{ matrix.id_override }}
 
-      - name: Package Unsigned Notes.ipa
+      - name: Package Unsigned IPA
         run: |
-          rm -rf Payload Notes.ipa
+          rm -rf Payload Notes.ipa Notes-LiveContainer.ipa
           mv "archive.xcarchive/Products/Applications" Payload
 
           # Remove SideStoreSupport.framework for standalone IPA packaging
@@ -57,12 +70,12 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/LiveContainer.app/Info.plist
           ls -lh Payload/LiveContainer.app/
 
-          zip -r9 "Notes.ipa" "Payload" -x "._*" -x ".DS_Store" -x "__MACOSX"
-          ls -lh Notes.ipa
+          zip -r9 "${{ matrix.ipa }}" "Payload" -x "._*" -x ".DS_Store" -x "__MACOSX"
+          ls -lh "${{ matrix.ipa }}"
 
-      - name: Upload Notes.ipa Artifact
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Notes-IPA
-          path: Notes.ipa
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.ipa }}
           if-no-files-found: error

@@ -640,6 +640,9 @@ struct ModernSettingsView: View {
                     }
                 }
 
+                // Sauvegarde / restauration de toutes les données
+                LCDataTransferSection()
+
                 // Tout en bas : soutien Ko-fi + GitHub
                 SupportLinksSection()
             }

@@ -109,3 +109,86 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
     
     return 0;
 }
+
+int LCArchiveDirectories(NSArray<NSURL*>* sourceURLs,
+                         NSArray<NSString*>* prefixes,
+                         NSString* outputPath,
+                         NSProgress* progress) {
+    if (sourceURLs.count == 0) return 1;
+
+    struct archive *a = archive_write_new();
+    archive_write_set_format_zip(a);
+    archive_write_add_filter_none(a);
+    int r = archive_write_open_filename(a, outputPath.fileSystemRepresentation);
+    if (r != ARCHIVE_OK) {
+        archive_write_free(a);
+        return 1;
+    }
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    __block int status = 0;
+
+    [sourceURLs enumerateObjectsUsingBlock:^(NSURL *src, NSUInteger idx, BOOL *stop) {
+        NSString *prefix = (idx < prefixes.count) ? prefixes[idx] : @"";
+        if (![fm fileExistsAtPath:src.path]) return;
+
+        NSDirectoryEnumerator *enumerator = [fm enumeratorAtURL:src
+            includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey]
+            options:0
+            errorHandler:nil];
+        if (!enumerator) return;
+
+        for (NSURL *fileURL in enumerator) {
+            NSNumber *isDir = nil, *isLink = nil, *fileSize = nil;
+            [fileURL getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+            [fileURL getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:nil];
+            [fileURL getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+
+            NSString *rel = [fileURL.path substringFromIndex:src.path.length];
+            if (rel.length > 0 && [rel hasPrefix:@"/"]) rel = [rel substringFromIndex:1];
+            NSString *entryName = (prefix.length > 0 && rel.length > 0)
+                ? [prefix stringByAppendingPathComponent:rel]
+                : (rel.length > 0 ? rel : prefix);
+            if (entryName.length == 0) continue; // skip the source root itself
+
+            struct archive_entry *entry = archive_entry_new();
+            archive_entry_set_pathname(entry, entryName.fileSystemRepresentation);
+            archive_entry_set_mtime(entry, time(NULL), 0);
+
+            if (isLink.boolValue) {
+                NSString *target = [fm destinationOfSymbolicLinkAtPath:fileURL.path error:nil];
+                archive_entry_set_symlink(entry, target.fileSystemRepresentation);
+                archive_entry_set_filetype(entry, AE_IFLNK);
+            } else if (isDir.boolValue) {
+                archive_entry_set_filetype(entry, AE_IFDIR);
+                archive_entry_set_perm(entry, 0755);
+            } else {
+                archive_entry_set_filetype(entry, AE_IFREG);
+                archive_entry_set_perm(entry, 0644);
+                long long size = fileSize.longLongValue;
+                archive_entry_set_size(entry, size);
+                if (progress) progress.completedUnitCount += size;
+            }
+
+            int hr = archive_write_header(a, entry);
+            if (hr == ARCHIVE_OK && !isDir.boolValue && !isLink.boolValue && fileSize.longLongValue > 0) {
+                FILE *f = fopen(fileURL.path.fileSystemRepresentation, "rb");
+                if (f) {
+                    char buf[65536];
+                    size_t n;
+                    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                        if (archive_write_data(a, buf, n) < 0) break;
+                    }
+                    fclose(f);
+                }
+            }
+            archive_entry_free(entry);
+            if (hr < ARCHIVE_OK) { status = 1; break; }
+        }
+        if (status) *stop = YES;
+    }];
+
+    archive_write_close(a);
+    archive_write_free(a);
+    return status;
+}
