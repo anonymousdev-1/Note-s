@@ -311,6 +311,7 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
     struct LCZipWriterClient client;
     client.fh = fh;
     client.offset = safeOffset;
+    __block struct LCZipWriterClient *clientPtr = &client;
 
     struct archive *a = archive_write_new();
     archive_write_set_format_zip(a);
@@ -419,7 +420,7 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
 
             // Entry fully written: it is now part of the safe resume range.
             [completed addObject:entryName];
-            lastSafeOffset = client.offset;
+            lastSafeOffset = clientPtr->offset;
             if (progress) progress.completedUnitCount += fileSize.longLongValue;
 
             entriesSinceSave++;

@@ -87,8 +87,11 @@ final class LCDataTransferEngine: ObservableObject {
         if type == "export" {
             // The partial zip + export state are kept: the archiver appends
             // where the previous run stopped.
-            beginOperation(label: "Reprise — Export", type: "export", dest: URL(fileURLWithPath: dest))
-            runExport(dest: URL(fileURLWithPath: dest))
+            let destURL = dest.isEmpty
+                ? nil
+                : URL(fileURLWithPath: dest)
+            beginOperation(label: "Reprise — Export", type: "export", dest: destURL)
+            runExport(dest: destURL ?? backupDir.appendingPathComponent("Notes-Sauvegarde-\(Self.backupStamp()).zip"))
         } else if type == "import" {
             let copyDone = (state[StateKey.copyDone] as? Bool)
                 ?? ((state[StateKey.copyDone] as? NSNumber)?.boolValue ?? false)
