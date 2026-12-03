@@ -159,6 +159,10 @@ int LCArchiveDirectories(NSArray<NSURL*>* sourceURLs,
                 NSString *target = [fm destinationOfSymbolicLinkAtPath:fileURL.path error:nil];
                 archive_entry_set_symlink(entry, target.fileSystemRepresentation);
                 archive_entry_set_filetype(entry, AE_IFLNK);
+                // Do not descend into symlinked directories: guest-app bundles are
+                // already archived directly from Applications/, following the
+                // sandbox symlink would duplicate them (and could cycle).
+                [enumerator skipDescendants];
             } else if (isDir.boolValue) {
                 archive_entry_set_filetype(entry, AE_IFDIR);
                 archive_entry_set_perm(entry, 0755);
