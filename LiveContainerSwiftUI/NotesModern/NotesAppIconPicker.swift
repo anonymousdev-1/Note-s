@@ -70,7 +70,7 @@ struct NotesAppIconPickerSection: View {
                 if error == nil {
                     currentIcon = target
                 } else {
-                    errorMessage = error.localizedDescription + " (icône: \(target ?? "défaut"))"
+                    errorMessage = (error?.localizedDescription ?? "erreur inconnue") + " (icône: \(target ?? "défaut"))"
                     errorShow = true
                 }
             }
