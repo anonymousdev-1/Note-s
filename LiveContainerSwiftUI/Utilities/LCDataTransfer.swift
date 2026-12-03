@@ -6,8 +6,9 @@
 //  into a single portable .zip archive, shared between the two bundles.
 //
 //  - Backups are saved automatically into Documents/Sauvegardes/ (visible in Files).
-//  - If the app is killed or an error interrupts an operation, the operation
-//    state is persisted and automatically resumed on next launch.
+//  - Operations are resumable: if the app is killed or an error interrupts an
+//    export/import, it CONTINUES where it stopped on the next launch (per-file
+//    resume, not from scratch).
 //
 
 import SwiftUI
@@ -19,6 +20,9 @@ final class LCDataTransferEngine: ObservableObject {
     static let backupFolderName = "Sauvegardes"
     private static let stateFileName = ".operation-state.plist"
     private static let stagingFileName = ".import-staging.zip"
+    private static let extractDirName = ".import-extract"
+    private static let exportStateFileName = ".export-progress.plist"
+    private static let importStateFileName = ".import-progress.plist"
 
     @Published var busy = false
     @Published var operationLabel = ""
@@ -34,59 +38,75 @@ final class LCDataTransferEngine: ObservableObject {
     }
     private var stateURL: URL { backupDir.appendingPathComponent(Self.stateFileName) }
     private var stagingURL: URL { backupDir.appendingPathComponent(Self.stagingFileName) }
+    private var extractDirURL: URL { backupDir.appendingPathComponent(Self.extractDirName, isDirectory: true) }
+    private var exportStateURL: URL { backupDir.appendingPathComponent(Self.exportStateFileName) }
+    private var importStateURL: URL { backupDir.appendingPathComponent(Self.importStateFileName) }
 
     private enum StateKey {
-        static let type = "type"        // "export" | "import"
-        static let dest = "dest"        // output zip path
-        static let started = "started"  // unix time
+        static let type = "type"          // "export" | "import"
+        static let dest = "dest"          // output zip path
+        static let started = "started"    // unix time
+        static let copyDone = "copyDone"  // import: staging copy complete
+        static let merged = "merged"      // import: archive prefixes already merged
     }
 
     // MARK: - Export
 
     func startExport() {
-        let dest = beginOperation(label: "Export", type: "export")
+        let dest = beginOperation(label: "Export", type: "export", dest: nil)
         runExport(dest: dest)
     }
 
     // MARK: - Import
 
     func startImport(from url: URL) {
-        beginOperation(label: "Import", type: "import")
+        beginOperation(label: "Import", type: "import", dest: nil)
         runImport(source: url, resuming: false)
     }
 
-    /// Resume an interrupted operation (called at every app launch).
+    /// Resume an interrupted operation (called at app launch and when the
+    /// settings page appears).
     func resumeIfNeeded() {
         guard !busy else { return }
         let fm = FileManager.default
         guard fm.fileExists(atPath: stateURL.path) else { return }
-        guard let dict = NSDictionary(contentsOf: stateURL) as? [String: String],
-              let type = dict[StateKey.type] else {
+        guard let state = NSDictionary(contentsOf: stateURL) as? [String: Any],
+              let type = state[StateKey.type] as? String else {
             try? fm.removeItem(at: stateURL)
             return
         }
-        let dest = dict[StateKey.dest] ?? ""
+        // After 3 failed attempts, stop auto-resuming (the user was already
+        // shown the error): avoid looping on a permanently broken operation.
+        let attempts = (state["attempts"] as? NSNumber)?.intValue ?? 0
+        guard attempts < 3 else {
+            clearOperationArtifacts()
+            return
+        }
+        let dest = state[StateKey.dest] as? String ?? ""
+
         if type == "export" {
-            // A partial zip is unusable: restart the export into a fresh file.
-            if !dest.isEmpty { try? fm.removeItem(atPath: dest) }
-            let newDest = beginOperation(label: "Reprise — Export", type: "export")
-            runExport(dest: newDest)
-            postResumeNotice("Export interrompu — reprise automatique")
+            // The partial zip + export state are kept: the archiver appends
+            // where the previous run stopped.
+            beginOperation(label: "Reprise — Export", type: "export", dest: URL(fileURLWithPath: dest))
+            runExport(dest: URL(fileURLWithPath: dest))
         } else if type == "import" {
-            guard fm.fileExists(atPath: stagingURL.path) else {
-                try? fm.removeItem(at: stateURL)
+            let copyDone = (state[StateKey.copyDone] as? Bool)
+                ?? ((state[StateKey.copyDone] as? NSNumber)?.boolValue ?? false)
+            guard fm.fileExists(atPath: stagingURL.path), copyDone else {
+                // Killed during the initial copy: the source file picker URL is
+                // gone, so this one unfortunately cannot be resumed.
+                clearOperationArtifacts()
                 return
             }
-            beginOperation(label: "Reprise — Import", type: "import")
+            beginOperation(label: "Reprise — Import", type: "import", dest: URL(fileURLWithPath: dest))
             runImport(source: stagingURL, resuming: true)
-            postResumeNotice("Import interrompu — reprise automatique")
         }
     }
 
     // MARK: - Operation plumbing
 
     @discardableResult
-    private func beginOperation(label: String, type: String) -> URL {
+    private func beginOperation(label: String, type: String, dest: URL?) -> URL {
         busy = true
         operationLabel = label
         progressFraction = 0
@@ -94,20 +114,24 @@ final class LCDataTransferEngine: ObservableObject {
 
         let fm = FileManager.default
         try? fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
-        let dest = backupDir.appendingPathComponent("Notes-Sauvegarde-\(Self.backupStamp()).zip")
-        let state: [String: String] = [
-            StateKey.type: type,
-            StateKey.dest: dest.path,
-            StateKey.started: "\(Int(Date().timeIntervalSince1970))",
-        ]
-        NSDictionary(dictionary: state).write(to: stateURL, atomically: true)
+
+        let destURL = dest ?? backupDir.appendingPathComponent("Notes-Sauvegarde-\(Self.backupStamp()).zip")
+
+        // Merge with the existing state so resume bookkeeping survives.
+        var state = (NSDictionary(contentsOf: stateURL) as? [String: Any]) ?? [:]
+        state[StateKey.type] = type
+        state[StateKey.dest] = destURL.path
+        state[StateKey.started] = Int(Date().timeIntervalSince1970)
+        (state as NSDictionary).write(to: stateURL, atomically: true)
+
         startPolling()
-        return dest
+        return destURL
     }
 
-    private func postResumeNotice(_ text: String) {
-        // Informational only; the busy row already shows the live operation.
-        operationLabel = text
+    private func updateOperationState(_ mutate: (inout [String: Any]) -> Void) {
+        var state = (NSDictionary(contentsOf: stateURL) as? [String: Any]) ?? [:]
+        mutate(&state)
+        (state as NSDictionary).write(to: stateURL, atomically: true)
     }
 
     private func runExport(dest: URL) {
@@ -121,10 +145,12 @@ final class LCDataTransferEngine: ObservableObject {
                 let progress = Progress(totalUnitCount: max(total, 1))
                 DispatchQueue.main.async { self.liveProgress = progress }
                 let sources: [URL] = [LCPath.docPath, LCPath.lcGroupDocPath]
-                let rc = LCArchiveDirectories(sources,
-                                              ["Documents", "Group/Documents"],
-                                              dest.path,
-                                              progress)
+                let rc = LCArchiveDirectoriesResumable(sources,
+                                                       ["Documents", "Group/Documents"],
+                                                       dest.path,
+                                                       self.exportStateURL.path,
+                                                       progress,
+                                                       nil)
                 if rc != 0 {
                     errorText = "La création de la sauvegarde a échoué."
                 }
@@ -146,36 +172,58 @@ final class LCDataTransferEngine: ObservableObject {
             guard let self else { return }
             let fm = FileManager.default
             var errorText: String?
+            var skippedFiles = 0
             let staging = self.stagingURL
-            let tmpDir = fm.temporaryDirectory
-                .appendingPathComponent("LCImport-\(UUID().uuidString)", isDirectory: true)
             var scoped = false
-            do {
-                try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
 
-                let zipFile: URL
-                if resuming {
-                    zipFile = staging
-                } else {
-                    // Persist a copy first so a kill mid-extract can be resumed.
-                    zipFile = staging
+            do {
+                // ---- Phase 1: copy the picked file into the app's storage
+                // (persistent, so the extract can resume after a kill).
+                if !resuming {
                     scoped = source.startAccessingSecurityScopedResource()
-                    if fm.fileExists(atPath: zipFile.path) {
-                        try fm.removeItem(at: zipFile)
+                    if fm.fileExists(atPath: staging.path) {
+                        try fm.removeItem(at: staging)
                     }
-                    try fm.copyItem(at: source, to: zipFile)
-                    if scoped { source.stopAccessingSecurityScopedResource(); scoped = false }
+                    let sourceSize = ((try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    let copyProgress = Progress(totalUnitCount: max(sourceSize, 1))
+                    DispatchQueue.main.async { self.liveProgress = copyProgress }
+
+                    let input = try FileHandle(forReadingFrom: source)
+                    defer { try? input.close() }
+                    fm.createFile(atPath: staging.path, contents: nil, attributes: nil)
+                    guard let output = FileHandle(forWritingAtPath: staging.path) else {
+                        throw NSError(domain: "LCDataTransfer", code: 3,
+                                      userInfo: [NSLocalizedDescriptionKey: "Création du fichier temporaire impossible."])
+                    }
+                    defer { try? output.close() }
+                    while let chunk = input.readData(ofLength: 4 * 1024 * 1024), !chunk.isEmpty {
+                        output.write(chunk)
+                        copyProgress.completedUnitCount += chunk.count
+                    }
+                    self.updateOperationState { $0[StateKey.copyDone] = true }
+                } else {
+                    self.updateOperationState { $0[StateKey.copyDone] = true }
                 }
 
-                let stagingExtract = tmpDir.appendingPathComponent("staging", isDirectory: true)
-                try fm.createDirectory(at: stagingExtract, withIntermediateDirectories: true)
+                // ---- Phase 2: extract (resumable, per entry).
+                try fm.createDirectory(at: self.extractDirURL, withIntermediateDirectories: true)
                 let progress = Progress()
                 DispatchQueue.main.async { self.liveProgress = progress }
-                let rc = extract(zipFile.path, stagingExtract.path, progress)
+                DispatchQueue.main.async { self.operationLabel = "Import — extraction" }
+                let rc = extractResumable(staging.path,
+                                          self.extractDirURL.path,
+                                          progress,
+                                          self.importStateURL.path,
+                                          nil)
                 guard rc == 0 else {
                     throw NSError(domain: "LCDataTransfer", code: 1,
                                   userInfo: [NSLocalizedDescriptionKey: "Lecture de l'archive impossible (fichier invalide ?)."])
                 }
+
+                // ---- Phase 3: merge into the live data roots (resumable, per prefix).
+                DispatchQueue.main.async { self.operationLabel = "Import — finalisation" }
+                let alreadyMerged = ((NSDictionary(contentsOf: self.stateURL) as? [String: Any])?[StateKey.merged] as? [String]) ?? []
+                var merged = alreadyMerged
 
                 // Only relative prefixes are stored in the archive, so a backup
                 // made on the old bundle imports into the new bundle as-is.
@@ -183,17 +231,18 @@ final class LCDataTransferEngine: ObservableObject {
                     ("Documents", LCPath.docPath),
                     ("Group/Documents", LCPath.lcGroupDocPath),
                 ]
-                var merged = 0
                 for (prefix, destination) in targets {
-                    let srcDir = stagingExtract.appendingPathComponent(prefix, isDirectory: true)
+                    if merged.contains(prefix) { continue }
+                    let srcDir = self.extractDirURL.appendingPathComponent(prefix, isDirectory: true)
                     var isDir: ObjCBool = false
                     if fm.fileExists(atPath: srcDir.path, isDirectory: &isDir), isDir.boolValue {
-                        try Self.mergeDirectory(from: srcDir, to: destination,
-                                                excludingTopLevel: [Self.backupFolderName])
-                        merged += 1
+                        skippedFiles += try Self.mergeDirectory(from: srcDir, to: destination,
+                                                                excludingTopLevel: [Self.backupFolderName])
+                        merged.append(prefix)
+                        self.updateOperationState { $0[StateKey.merged] = merged }
                     }
                 }
-                if merged == 0 {
+                if merged.isEmpty {
                     throw NSError(domain: "LCDataTransfer", code: 2,
                                   userInfo: [NSLocalizedDescriptionKey: "Aucune donnée connue trouvée dans ce fichier de sauvegarde."])
                 }
@@ -203,14 +252,14 @@ final class LCDataTransferEngine: ObservableObject {
             if scoped { source.stopAccessingSecurityScopedResource() }
 
             DispatchQueue.main.async {
+                var message = "Données importées avec succès. Redémarre l'app pour que tout soit rechargé."
+                if skippedFiles > 0 {
+                    message += " (\(skippedFiles) fichiers ignorés : permissions)"
+                }
                 self.finishOperation(success: errorText == nil,
                                      outputPath: nil,
-                                     successMessage: "Données importées avec succès. Redémarre l'app pour que tout soit rechargé.",
-                                     errorText: errorText,
-                                     extraCleanup: {
-                                         try? FileManager.default.removeItem(at: tmpDir)
-                                         try? FileManager.default.removeItem(at: staging)
-                                     })
+                                     successMessage: message,
+                                     errorText: errorText)
             }
         }
     }
@@ -218,29 +267,35 @@ final class LCDataTransferEngine: ObservableObject {
     private func finishOperation(success: Bool,
                                  outputPath: URL?,
                                  successMessage: String,
-                                 errorText: String?,
-                                 extraCleanup: (() -> Void)? = nil) {
+                                 errorText: String?) {
         stopPolling()
-        try? FileManager.default.removeItem(at: stateURL)
-        extraCleanup?()
         if success {
             progressFraction = 1
+            clearOperationArtifacts()
         } else {
-            if let outputPath { try? FileManager.default.removeItem(at: outputPath) }
+            // Keep the state + partial artifacts so the next launch resumes
+            // where it stopped; count the failed attempt (3 strikes = stop).
+            updateOperationState { state in
+                let previous = (state["attempts"] as? NSNumber)?.intValue ?? 0
+                state["attempts"] = previous + 1
+            }
         }
         liveProgress = nil
         busy = false
-        postMessage(errorText ?? successMessage, error: !success, transient: false)
+        lastMessageIsError = errorText != nil
+        lastMessage = errorText ?? successMessage
+        _ = outputPath
     }
 
-    private func postMessage(_ text: String, error: Bool, transient: Bool) {
-        if transient {
-            // Resume notices are informational only, shown via progress label.
-            operationLabel = "Reprise"
-            return
-        }
-        lastMessageIsError = error
-        lastMessage = text
+    /// Removes the operation state and all temporary artifacts (only on success
+    /// or unrecoverable states — otherwise they are kept for the resume).
+    private func clearOperationArtifacts() {
+        let fm = FileManager.default
+        try? fm.removeItem(at: stateURL)
+        try? fm.removeItem(at: exportStateURL)
+        try? fm.removeItem(at: importStateURL)
+        try? fm.removeItem(at: stagingURL)
+        try? fm.removeItem(at: extractDirURL)
     }
 
     private func startPolling() {
@@ -266,8 +321,8 @@ final class LCDataTransferEngine: ObservableObject {
         return formatter.string(from: Date())
     }
 
-    /// Total bytes of regular files under `url` (symlinked dirs are skipped,
-    /// matching what LCArchiveDirectories actually archives).
+    /// Total bytes of regular files under `url`, using the exact same exclusion
+    /// rules as LCArchiveDirectoriesResumable (so the % reaches 100).
     static func directorySize(_ url: URL) -> Int64 {
         let fm = FileManager.default
         var total: Int64 = 0
@@ -281,6 +336,14 @@ final class LCDataTransferEngine: ObservableObject {
                 enumerator.skipDescendants()
                 continue
             }
+            let relative = String(fileURL.path.dropFirst(url.path.count))
+            let components = (relative as NSString).pathComponents
+            let excluded = components.first == "Sauvegardes"
+                || components.contains(where: { $0 == "Caches" || $0 == "tmp" || $0 == ".DS_Store" })
+            if excluded {
+                if values?.isDirectory == true { enumerator.skipDescendants() }
+                continue
+            }
             if values?.isDirectory != true, let size = values?.fileSize {
                 total += Int64(size)
             }
@@ -288,27 +351,77 @@ final class LCDataTransferEngine: ObservableObject {
         return total
     }
 
-    /// Recursively copies `src` over `dst`, merging directory trees and
-    /// overwriting files that already exist. Top-level names in `excludingTopLevel`
-    /// are skipped (e.g. the live Sauvegardes folder).
-    static func mergeDirectory(from src: URL, to dst: URL, excludingTopLevel: Set<String> = []) throws {
+    /// Recursively copies `src` over `dst`, merging directory trees.
+    /// - Files already identical (same size + mtime) are skipped untouched —
+    ///   this avoids overwriting files in use by the app itself.
+    /// - Files that fail to copy (permissions) are retried once after making
+    ///   the target writable, then counted as skipped instead of failing
+    ///   the whole import.
+    /// - Returns the number of skipped files.
+    @discardableResult
+    static func mergeDirectory(from src: URL, to dst: URL, excludingTopLevel: Set<String> = []) throws -> Int {
         let fm = FileManager.default
         try fm.createDirectory(at: dst, withIntermediateDirectories: true)
-        let items = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: [.isDirectoryKey])
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dst.path)
+
+        var skipped = 0
+        let items = (try? fm.contentsOfDirectory(
+            at: src,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        )) ?? []
+
         for item in items {
             if excludingTopLevel.contains(item.lastPathComponent) { continue }
             let target = dst.appendingPathComponent(item.lastPathComponent)
             var itemIsDir: ObjCBool = false
             _ = fm.fileExists(atPath: item.path, isDirectory: &itemIsDir)
-            if itemIsDir.boolValue {
-                try mergeDirectory(from: item, to: target)
-            } else {
-                if fm.fileExists(atPath: target.path) {
-                    try fm.removeItem(at: target)
+
+            let doCopy = {
+                if itemIsDir.boolValue {
+                    let nested = try Self.mergeDirectory(from: item, to: target)
+                    skipped += nested
+                } else {
+                    if fm.fileExists(atPath: target.path) {
+                        try fm.removeItem(at: target)
+                    }
+                    try fm.copyItem(at: item, to: target)
                 }
-                try fm.copyItem(at: item, to: target)
+            }
+
+            // Skip files that are already identical: nothing to update, and it
+            // avoids touching files the app itself uses (e.g. TweakLoader.dylib).
+            if !itemIsDir.boolValue,
+               let srcAttrs = try? fm.attributesOfItem(atPath: item.path),
+               let dstAttrs = try? fm.attributesOfItem(atPath: target.path),
+               let srcSize = srcAttrs[.size] as? NSNumber,
+               let dstSize = dstAttrs[.size] as? NSNumber,
+               srcSize == dstSize,
+               let srcDate = srcAttrs[.modificationDate] as? Date,
+               let dstDate = dstAttrs[.modificationDate] as? Date,
+               abs(srcDate.timeIntervalSince(dstDate)) < 1.0 {
+                continue
+            }
+
+            do {
+                try doCopy()
+            } catch {
+                // Make the target writable, remove it, then retry once.
+                if let attrs = try? fm.attributesOfItem(atPath: target.path),
+                   let perms = attrs[.posixPermissions] as? NSNumber {
+                    try? fm.setAttributes(
+                        [.posixPermissions: NSNumber(value: perms.uint32Value | 0o200)],
+                        ofItemAtPath: target.path
+                    )
+                }
+                try? fm.removeItem(at: target)
+                do {
+                    try doCopy()
+                } catch {
+                    skipped += 1
+                }
             }
         }
+        return skipped
     }
 }
 
