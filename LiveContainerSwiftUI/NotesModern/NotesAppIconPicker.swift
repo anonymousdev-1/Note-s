@@ -29,6 +29,7 @@ struct NotesAppIconPickerSection: View {
 
     @State private var currentIcon: String? = UIApplication.shared.alternateIconName
     @State private var errorShow = false
+    @State private var errorMessage = ""
 
     var body: some View {
         Section {
@@ -58,7 +59,7 @@ struct NotesAppIconPickerSection: View {
         .alert("Erreur", isPresented: $errorShow) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Le changement d'icône a échoué sur cet appareil.")
+            Text("Le changement d'icône a échoué : \(errorMessage)")
         }
     }
 
@@ -69,6 +70,7 @@ struct NotesAppIconPickerSection: View {
                 if error == nil {
                     currentIcon = target
                 } else {
+                    errorMessage = error.localizedDescription + " (icône: \(target ?? "défaut"))"
                     errorShow = true
                 }
             }
