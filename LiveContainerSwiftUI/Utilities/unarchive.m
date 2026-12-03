@@ -118,6 +118,9 @@ int LCArchiveDirectories(NSArray<NSURL*>* sourceURLs,
 
     struct archive *a = archive_write_new();
     archive_write_set_format_zip(a);
+    // Sandboxes are full of already-compressed assets: storing instead of
+    // deflating makes export several times faster with almost no size cost.
+    archive_write_zip_set_compression_store(a);
     archive_write_add_filter_none(a);
     int r = archive_write_open_filename(a, outputPath.fileSystemRepresentation);
     if (r != ARCHIVE_OK) {
@@ -150,6 +153,25 @@ int LCArchiveDirectories(NSArray<NSURL*>* sourceURLs,
                 ? [prefix stringByAppendingPathComponent:rel]
                 : (rel.length > 0 ? rel : prefix);
             if (entryName.length == 0) continue; // skip the source root itself
+
+            // Skip regenerable junk (caches, temp files) anywhere, and our own
+            // backup folder at the top level: huge speed win, and it prevents
+            // nested backups.
+            NSArray *relComponents = [rel pathComponents];
+            BOOL excluded = [relComponents.firstObject isEqualToString:@"Sauvegardes"];
+            if (!excluded) {
+                for (NSString *component in relComponents) {
+                    if ([component isEqualToString:@"Caches"]
+                        || [component isEqualToString:@"tmp"]
+                        || [component isEqualToString:@".DS_Store"]) {
+                        excluded = YES; break;
+                    }
+                }
+            }
+            if (excluded) {
+                if (isDir.boolValue && !isLink.boolValue) [enumerator skipDescendants];
+                continue;
+            }
 
             struct archive_entry *entry = archive_entry_new();
             archive_entry_set_pathname(entry, entryName.fileSystemRepresentation);

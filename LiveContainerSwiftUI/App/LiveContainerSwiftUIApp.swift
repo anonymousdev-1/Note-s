@@ -11,6 +11,9 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     init() {
+        // Resume an interrupted Export/Import operation from a previous session.
+        LCDataTransferEngine.shared.resumeIfNeeded()
+
         let fm = FileManager()
         var tempApps: [LCAppModel] = []
         var tempArm32EmuApps: [LCAppModel] = []

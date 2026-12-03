@@ -528,7 +528,7 @@ struct NotesWallpaperImageView: View {
 // MARK: - "Nouveautés" Sheet
 
 struct NotesWhatsNewView: View {
-    static let currentFeatureVersion = "2.2"
+    static let currentFeatureVersion = "2.3"
     private static let key = "NotesWhatsNew_SeenVersion"
 
     static var shouldPresent: Bool {
@@ -550,18 +550,16 @@ struct NotesWhatsNewView: View {
     }
 
     private let features: [Feature] = [
-        Feature(icon: "sparkles", color: .orange, title: "Nouvel écran d'accueil",
-                detail: "Plus simple et plus épuré, avec des boutons en verre liquide façon iOS 27."),
-        Feature(icon: "photo.on.rectangle.angled", color: .indigo, title: "Fonds d'écran personnalisés",
-                detail: "N'importe quelle image de vos photos, une pour le mode clair et une pour le mode sombre."),
-        Feature(icon: "app.fill", color: .pink, title: "Icônes plus grandes",
-                detail: "Icônes agrandies par défaut, et option « Grandes » sans nom comme sur iPhone."),
-        Feature(icon: "rectangle.3.group.fill", color: .blue, title: "S'adapte à tous les écrans",
-                detail: "La grille détecte la taille réelle de l'écran : iPhone SE à iPad Pro 13\", paysage, Split View."),
-        Feature(icon: "globe", color: .green, title: "Toutes les langues",
-                detail: "L'interface est traduite dans les principales langues, choisissable dans Réglages."),
-        Feature(icon: "signature", color: .teal, title: "Signature fiable",
-                detail: "Le certificat est partagé correctement avec les apps imbriquées comme Calculatrice.")
+        Feature(icon: "square.and.arrow.up.on.square.fill", color: .orange, title: "Export / Import de toutes les données",
+                detail: "Sauvegardez tout (notes, réglages, apps invitées) dans un seul fichier, et restaurez-le dans l'autre version de l'app, même avec un bundle différent."),
+        Feature(icon: "folder.fill.badge.gearshape", color: .blue, title: "Enregistrement automatique",
+                detail: "Les sauvegardes sont enregistrées d'office dans le dossier « Sauvegardes » de l'app, visible dans l'app Fichiers. Plus besoin de la feuille de partage."),
+        Feature(icon: "arrow.clockwise.circle.fill", color: .green, title: "Reprise automatique",
+                detail: "App fermée ou erreur en pleine sauvegarde ? L'opération reprend toute seule au prochain lancement de l'app."),
+        Feature(icon: "bolt.fill", color: .yellow, title: "Export et import bien plus rapides",
+                detail: "Fin de la compression inutile et des doublons : ce qui prenait une demi-heure prend maintenant quelques minutes."),
+        Feature(icon: "speedometer", color: .pink, title: "Progression en direct",
+                detail: "Un pourcentage et une barre de progression s'affichent pendant l'export et l'import.")
     ]
 
     var body: some View {
