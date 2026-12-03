@@ -36,6 +36,11 @@ final class LCDataTransferEngine: ObservableObject {
     var backupDir: URL {
         LCPath.docPath.appendingPathComponent(Self.backupFolderName, isDirectory: true)
     }
+    /// Folder shared with the other Note's / LiveContainer variant (same App Group):
+    /// exports are mirrored here so the other app can import them directly.
+    var sharedBackupDir: URL {
+        LCPath.lcGroupDocPath.appendingPathComponent(Self.backupFolderName, isDirectory: true)
+    }
     private var stateURL: URL { backupDir.appendingPathComponent(Self.stateFileName) }
     private var stagingURL: URL { backupDir.appendingPathComponent(Self.stagingFileName) }
     private var extractDirURL: URL { backupDir.appendingPathComponent(Self.extractDirName, isDirectory: true) }
@@ -62,6 +67,29 @@ final class LCDataTransferEngine: ObservableObject {
     func startImport(from url: URL) {
         beginOperation(label: "Import", type: "import", dest: nil)
         runImport(source: url, resuming: false)
+    }
+
+    /// Newest backup written by the other Note's / LiveContainer variant into
+    /// the shared App Group folder, if any.
+    func sharedImportCandidate() -> URL? {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: sharedBackupDir,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else { return nil }
+        return items
+            .filter { $0.pathExtension.lowercased() == "zip" }
+            .max { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return da < db
+            }
+    }
+
+    func startImportFromShared() {
+        guard let candidate = sharedImportCandidate() else { return }
+        beginOperation(label: "Import (autre app)", type: "import", dest: nil)
+        runImport(source: candidate, resuming: false)
     }
 
     /// Resume an interrupted operation (called at app launch and when the
@@ -156,6 +184,21 @@ final class LCDataTransferEngine: ObservableObject {
                                                        nil)
                 if rc != 0 {
                     errorText = "La création de la sauvegarde a échoué."
+                } else {
+                    // Mirror the backup into the shared App Group folder so the
+                    // other Note's / LiveContainer variant can import it directly.
+                    DispatchQueue.main.async { self.operationLabel = "Export — partage avec l'autre app" }
+                    do {
+                        try fm.createDirectory(at: self.sharedBackupDir, withIntermediateDirectories: true)
+                        let mirror = self.sharedBackupDir.appendingPathComponent(dest.lastPathComponent)
+                        if fm.fileExists(atPath: mirror.path) {
+                            try fm.removeItem(at: mirror)
+                        }
+                        try fm.copyItem(at: dest, to: mirror)
+                    } catch {
+                        // Non-fatal: the local backup is fine; only the direct
+                        // import from the other app won't see this backup.
+                    }
                 }
             } catch {
                 errorText = error.localizedDescription
@@ -164,7 +207,7 @@ final class LCDataTransferEngine: ObservableObject {
             DispatchQueue.main.async {
                 self.finishOperation(success: errorText == nil,
                                      outputPath: dest,
-                                     successMessage: "Sauvegarde enregistrée : \(dest.lastPathComponent) (dossier « \(Self.backupFolderName) »).",
+                                     successMessage: "Sauvegarde enregistrée : \(dest.lastPathComponent) (dossier « \(Self.backupFolderName) », aussi partagée avec l'autre app).",
                                      errorText: errorText)
             }
         }
@@ -434,6 +477,8 @@ struct LCDataTransferSection: View {
     @ObservedObject private var engine = LCDataTransferEngine.shared
 
     @State private var confirmImport = false
+    @State private var confirmSharedImport = false
+    @State private var sharedCandidate: URL?
     @State private var importing = false
     @State private var infoText = ""
     @State private var errorShow = false
@@ -455,6 +500,18 @@ struct LCDataTransferSection: View {
             }
             .disabled(engine.busy)
 
+            if let sharedCandidate = sharedCandidate {
+                Button {
+                    confirmSharedImport = true
+                } label: {
+                    Label("Importer depuis un autre LiveContainer", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(engine.busy)
+                Text("Sauvegarde trouvée : \(sharedCandidate.lastPathComponent)")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
             if engine.busy {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
@@ -471,7 +528,11 @@ struct LCDataTransferSection: View {
             }
         }
         .onAppear {
+            sharedCandidate = engine.sharedImportCandidate()
             engine.resumeIfNeeded()
+        }
+        .onChange(of: engine.busy) { isBusy in
+            if !isBusy { sharedCandidate = engine.sharedImportCandidate() }
         }
         .onChange(of: engine.lastMessage) { message in
             guard let message, !message.isEmpty else { return }
@@ -489,6 +550,14 @@ struct LCDataTransferSection: View {
             Button("Annuler", role: .cancel) {}
         } message: {
             Text("Le contenu de la sauvegarde sera fusionné avec les données actuelles de l'app (notes, réglages, apps invitées). Les fichiers existants portant le même nom seront remplacés.")
+        }
+        .alert("Importer depuis l'autre app ?", isPresented: $confirmSharedImport) {
+            Button("Importer") {
+                engine.startImportFromShared()
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("La dernière sauvegarde créée par l'autre version de l'app (\(sharedCandidate?.lastPathComponent ?? "")) sera fusionnée avec les données actuelles. Redémarre l'app après l'import.")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
