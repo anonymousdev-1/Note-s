@@ -18,6 +18,9 @@ struct LCDataTransferSection: View {
     @State private var infoText = ""
     @State private var errorShow = false
     @State private var successShow = false
+    @State private var operationLabel = ""
+    @State private var progressFraction: Double?
+    @State private var liveProgress: Progress?
 
     var body: some View {
         Section("Données") {
@@ -36,10 +39,17 @@ struct LCDataTransferSection: View {
             .disabled(busy)
 
             if busy {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Opération en cours…")
-                        .foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(operationLabel.isEmpty
+                             ? "Opération en cours…"
+                             : "\(operationLabel) — \(Int(((progressFraction ?? 0) * 100).rounded())) %")
+                            .foregroundColor(.secondary)
+                    }
+                    if let fraction = progressFraction {
+                        ProgressView(value: min(max(fraction, 0), 1))
+                    }
                 }
             }
         }
@@ -72,12 +82,21 @@ struct LCDataTransferSection: View {
         } message: {
             Text(infoText)
         }
+        .onReceive(Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()) { _ in
+            guard busy, let progress = liveProgress else { return }
+            let total = progress.totalUnitCount
+            progressFraction = total > 0
+                ? Double(progress.completedUnitCount) / Double(total)
+                : 0
+        }
     }
 
     // MARK: - Export
 
     private func exportAllData() {
         busy = true
+        operationLabel = "Export"
+        progressFraction = 0
         DispatchQueue.global(qos: .userInitiated).async {
             let fm = FileManager.default
             let tmpDir = fm.temporaryDirectory
@@ -87,11 +106,14 @@ struct LCDataTransferSection: View {
             do {
                 try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
                 archiveURL = tmpDir.appendingPathComponent("Notes-Sauvegarde-\(Self.backupStamp()).zip")
+                let total = Self.directorySize(LCPath.docPath) + Self.directorySize(LCPath.lcGroupDocPath)
+                let progress = Progress(totalUnitCount: total)
+                DispatchQueue.main.async { self.liveProgress = progress }
                 let sources: [URL] = [LCPath.docPath, LCPath.lcGroupDocPath]
                 let rc = LCArchiveDirectories(sources,
                                               ["Documents", "Group/Documents"],
                                               archiveURL!.path,
-                                              nil)
+                                              progress)
                 if rc != 0 {
                     errorText = "La création de la sauvegarde a échoué."
                 }
@@ -101,6 +123,7 @@ struct LCDataTransferSection: View {
 
             DispatchQueue.main.async {
                 self.busy = false
+                self.resetProgress()
                 if let errorText {
                     Self.cleanup(tmpDir)
                     self.infoText = errorText
@@ -126,6 +149,8 @@ struct LCDataTransferSection: View {
 
     private func startImport(from url: URL) {
         busy = true
+        operationLabel = "Import"
+        progressFraction = 0
         DispatchQueue.global(qos: .userInitiated).async {
             let fm = FileManager.default
             let tmpDir = fm.temporaryDirectory
@@ -140,7 +165,11 @@ struct LCDataTransferSection: View {
                 try fm.copyItem(at: url, to: zipCopy)
                 let staging = tmpDir.appendingPathComponent("staging", isDirectory: true)
                 try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-                let rc = extract(zipCopy.path, staging.path, nil)
+                // extract() fills totalUnitCount itself from the archive entries,
+                // and copy_data reports read bytes into completedUnitCount.
+                let progress = Progress()
+                DispatchQueue.main.async { self.liveProgress = progress }
+                let rc = extract(zipCopy.path, staging.path, progress)
                 guard rc == 0 else {
                     throw NSError(domain: "LCDataTransfer", code: 1,
                                   userInfo: [NSLocalizedDescriptionKey: "Lecture de l'archive impossible (fichier invalide ?)."])
@@ -171,6 +200,7 @@ struct LCDataTransferSection: View {
 
             DispatchQueue.main.async {
                 self.busy = false
+                self.resetProgress()
                 Self.cleanup(tmpDir)
                 if let errorText {
                     self.infoText = errorText
@@ -183,7 +213,35 @@ struct LCDataTransferSection: View {
         }
     }
 
+    private func resetProgress() {
+        liveProgress = nil
+        progressFraction = nil
+        operationLabel = ""
+    }
+
     // MARK: - Helpers
+
+    /// Total bytes of regular files under `url` (symlinked dirs are skipped,
+    /// matching what LCArchiveDirectories actually archives).
+    private static func directorySize(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey]
+        ) else { return 0 }
+        for case let fileURL as URL in enumerator {
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            if values?.isDirectory != true, let size = values?.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
 
     /// Recursively copies `src` over `dst`, merging directory trees
     /// and overwriting files that already exist.
