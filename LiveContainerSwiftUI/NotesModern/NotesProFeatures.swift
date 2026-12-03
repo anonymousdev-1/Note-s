@@ -927,8 +927,11 @@ struct NotesHomeCustomizationView: View {
                         .padding(.top, 22)
                         .padding(.bottom, 10)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 )
+                // Clip on the BASE view: the tile bounds are the Color.clear
+                // frame, so the filled image can never draw outside its tile
+                // (clipping inside the overlay used the inflated image bounds).
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
