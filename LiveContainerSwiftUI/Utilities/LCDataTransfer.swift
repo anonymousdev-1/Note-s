@@ -198,7 +198,7 @@ final class LCDataTransferEngine: ObservableObject {
                     defer { try? output.close() }
                     while let chunk = input.readData(ofLength: 4 * 1024 * 1024), !chunk.isEmpty {
                         output.write(chunk)
-                        copyProgress.completedUnitCount += chunk.count
+                        copyProgress.completedUnitCount += Int64(chunk.count)
                     }
                     self.updateOperationState { $0[StateKey.copyDone] = true }
                 } else {
