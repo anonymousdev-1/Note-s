@@ -153,7 +153,7 @@ int LCArchiveDirectories(NSArray<NSURL*>* sourceURLs,
 
             struct archive_entry *entry = archive_entry_new();
             archive_entry_set_pathname(entry, entryName.fileSystemRepresentation);
-            archive_entry_set_mtime(entry, time(NULL), 0);
+            archive_entry_set_mtime(entry, (time_t)[[NSDate date] timeIntervalSince1970], 0);
 
             if (isLink.boolValue) {
                 NSString *target = [fm destinationOfSymbolicLinkAtPath:fileURL.path error:nil];
