@@ -184,7 +184,7 @@ final class LCDataTransferEngine: ObservableObject {
                     if fm.fileExists(atPath: staging.path) {
                         try fm.removeItem(at: staging)
                     }
-                    let sourceSize = ((try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    let sourceSize = Int64((try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
                     let copyProgress = Progress(totalUnitCount: max(sourceSize, 1))
                     DispatchQueue.main.async { self.liveProgress = copyProgress }
 
