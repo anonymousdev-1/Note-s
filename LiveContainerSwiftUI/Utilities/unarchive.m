@@ -1,5 +1,6 @@
 #import "unarchive.h"
 
+#include <unistd.h>
 #include "archive.h"
 #include "archive_entry.h"
 
@@ -304,7 +305,8 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
     NSFileHandle *fh = [NSFileHandle fileHandleForUpdatingAtPath:outputPath];
     if (!fh) return 1;
     if (isResuming) {
-        [fh truncateAtOffset:safeOffset];
+        // truncateAtOffset: is not exposed on the iOS SDK; use POSIX ftruncate.
+        ftruncate(fh.fileDescriptor.intVal, (off_t)safeOffset);
     }
     [fh seekToFileOffset:safeOffset];
 
@@ -319,7 +321,7 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
     // deflating makes export several times faster with almost no size cost.
     archive_write_zip_set_compression_store(a);
     archive_write_add_filter_none(a);
-    int r = archive_write_open(a, (__bridge void *)&client, lc_zip_open_cb, lc_zip_write_cb, lc_zip_close_cb);
+    int r = archive_write_open(a, (void *)&client, lc_zip_open_cb, lc_zip_write_cb, lc_zip_close_cb);
     if (r != ARCHIVE_OK) {
         [fh closeFile];
         archive_write_free(a);
