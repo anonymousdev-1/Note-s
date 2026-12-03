@@ -720,6 +720,11 @@ struct ModernSourcesView: View {
     }
 
     private func triggerInstall(downloadURL: URL) {
+        if sharedModel.multiLCStatus == 2 {
+            errorMessage = "lc.appList.manageInPrimaryTip".loc
+            errorShow = true
+            return
+        }
         let impact = UIImpactFeedbackGenerator(style: .medium)
         impact.impactOccurred()
         NotificationCenter.default.post(

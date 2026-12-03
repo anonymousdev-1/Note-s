@@ -393,7 +393,7 @@ struct ModernSettingsView: View {
                             settingsLabel(
                                 icon: "square.on.square.dashed",
                                 color: .cyan,
-                                title: sharedModel.multiLCStatus == 2 ? "Instance secondaire" : "Multi-Conteneurs simultanés"
+                                title: sharedModel.multiLCStatus == 2 ? "Instance secondaire" : "Multiples Note's"
                             )
                         }
                         .disabled(sharedModel.multiLCStatus == 2)

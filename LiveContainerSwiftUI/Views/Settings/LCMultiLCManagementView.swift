@@ -3,13 +3,11 @@
 //  LiveContainer
 //
 //  Created by s s on 2025/9/1.
+//  Note's: download links for the other Note's copies + launch priority
+//  of the installed copies for shared apps.
 //
 
 import SwiftUI
-
-protocol InstallAnotherLCButtonDelegate {
-    func installAnotherLC(name: String) async
-}
 
 private let multiLCLaunchPriorityKey = "LCMultiLaunchPriority"
 
@@ -21,69 +19,49 @@ private struct LaunchPriorityLC: Identifiable, Hashable {
 }
 
 private let knownLiveContainers = [
-    LaunchPriorityLC(scheme: "livecontainer", displayName: "LiveContainer"),
-    LaunchPriorityLC(scheme: "livecontainer2", displayName: "LiveContainer2"),
-    LaunchPriorityLC(scheme: "livecontainer3", displayName: "LiveContainer3")
+    LaunchPriorityLC(scheme: "livecontainer", displayName: "Note's"),
+    LaunchPriorityLC(scheme: "notes2", displayName: "Note's 2"),
+    LaunchPriorityLC(scheme: "notes3", displayName: "Note's 3")
 ]
 
-struct InstallAnotherLCButton : View {
-    @State var lcName : String
-    @State var detected = false
-    let delegate : InstallAnotherLCButtonDelegate
-    
-    init(lcName: String, delegate: InstallAnotherLCButtonDelegate) {
-        self._lcName = State(initialValue: lcName)
-        self._detected = State(initialValue: UIApplication.shared.canOpenURL(URL(string: "\(lcName.lowercased())://")!))
-        self.delegate = delegate
+struct NotesCopyDownloadButton : View {
+    @State var detected: Bool
+    let name: String
+    let url: URL
+
+    init(name: String, scheme: String, urlString: String) {
+        self._detected = State(initialValue: UIApplication.shared.canOpenURL(URL(string: "\(scheme)://")!))
+        self.name = name
+        self.url = URL(string: urlString)!
     }
-    
+
     var body: some View {
-        Button {
-            Task { await delegate.installAnotherLC(name: lcName)}
-        } label: {
+        Link(destination: url) {
             HStack {
-                Text(lcName)
+                Text(name)
                 Spacer()
                 if detected {
                     Text("✓")
                         .foregroundStyle(.green)
                 } else {
-                    Text("✗")
+                    Text("↓")
                         .foregroundStyle(.gray)
                 }
-
             }
         }
-        .onForeground {
-            updateInstallStatus()
-        }
-    }
-    
-    func updateInstallStatus() {
-        detected = UIApplication.shared.canOpenURL(URL(string: "\(lcName.lowercased())://")!)
     }
 }
 
-struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
-    @AppStorage("LCMultiAllowGameCategory") var useGameCategory = false
-    @AppStorage("LCMultiAllowGameMode") var allowGameMode = false
-    @State var errorShow = false
-    @State var errorInfo = ""
-    @State var successShow = false
-    @State var successInfo = ""
-    
-    @State private var showShareSheet = false
-    @State private var shareURL : URL? = nil
-    @StateObject private var installLC2Alert = AlertHelper<Int>()
-    @State private var launchPriorityItems: [LaunchPriorityLC] = []
-
-    let storeName = LCUtils.getStoreName()
+struct LCMultiLCManagementView : View {
+    @State var launchPriorityItems: [LaunchPriorityLC] = []
 
     var body: some View {
         Form {
             Section {
-                InstallAnotherLCButton(lcName: "LiveContainer2", delegate: self)
-                InstallAnotherLCButton(lcName: "LiveContainer3", delegate: self)
+                NotesCopyDownloadButton(name: "Note's 2", scheme: "notes2",
+                    urlString: "https://github.com/anonymousdev-1/Note-s/releases/latest/download/Notes-2.ipa")
+                NotesCopyDownloadButton(name: "Note's 3", scheme: "notes3",
+                    urlString: "https://github.com/anonymousdev-1/Note-s/releases/latest/download/Notes-3.ipa")
             } header: {
                 Text("lc.settings.multiLCInstall".loc)
             }
@@ -101,55 +79,16 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
             } footer: {
                 Text("lc.settings.multiLCLaunchPriorityDesc".loc)
             }
-            Section {
-                Toggle(isOn: $useGameCategory) {
-                    Text("lc.settings.multiLCInstall.useGameCategory".loc)
-                }
-                Toggle(isOn: $allowGameMode) {
-                    Text("lc.settings.multiLCInstall.allowGameMode".loc)
-                }
-            } header: {
-                Text("lc.common.miscellaneous".loc)
-            }
         }
         .environment(\.editMode, .constant(.active))
         .onAppear {
             reloadLaunchPriorityItems()
         }
-        .alert("lc.settings.multiLCInstall".loc, isPresented: $installLC2Alert.show) {
-            if(UserDefaults.sideStoreExist()) {
-                Button {
-                    installLC2Alert.close(result: 2)
-                } label: {
-                    Text("lc.settings.multiLCInstall.installWithBuiltInSideStore".loc)
-                }
-            }
-            
-            Button {
-                installLC2Alert.close(result: 1)
-            } label: {
-                Text("lc.common.continue".loc)
-            }
-            
-            Button("lc.common.cancel".loc, role: .cancel) {
-                installLC2Alert.close(result: 0)
-            }
-        } message: {
-            Text("lc.settings.multiLCInstallAlertDesc %@".localizeWithFormat(storeName))
-        }
-        .sheet(isPresented: $showShareSheet) {
-            if let shareURL = shareURL {
-                ActivityViewController(activityItems: [shareURL])
-            }
-        }
         .navigationTitle("lc.settings.multiLC".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
-    
+
     private func isInstalled(scheme: String) -> Bool {
-        if scheme == "livecontainer" {
-            return true
-        }
         guard let url = URL(string: "\(scheme)://") else {
             return false
         }
@@ -183,49 +122,5 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
 
     private func saveLaunchPriority() {
         LCUtils.appGroupUserDefault.set(launchPriorityItems.map(\.scheme), forKey: multiLCLaunchPriorityKey)
-    }
-
-    func installAnotherLC(name: String) async {
-        if !LCUtils.isAppGroupAltStoreLike() {
-            errorInfo = "lc.settings.unsupportedInstallMethod".loc
-            errorShow = true
-            return;
-        }
-        
-        guard let result = await installLC2Alert.open(), result != 0 else {
-            return
-        }
-        
-        do {
-            var extraInfo: [String : Any] = [:]
-            if useGameCategory {
-                extraInfo["LSApplicationCategoryType"] = "public.app-category.games"
-            }
-            if allowGameMode {
-                extraInfo["GCSupportsGameMode"] = true
-                extraInfo["LSSupportsGameMode"] = true
-            }
-            let packedIpaUrl = try LCUtils.archiveIPA(withBundleName: name, includingExtraInfoDict: extraInfo)
-            
-            shareURL = packedIpaUrl
-            
-            if(result == 2) {
-                let launchURLStr = packedIpaUrl.absoluteString
-                let bookmark = try packedIpaUrl.bookmarkData(
-                    options: URL.BookmarkCreationOptions(rawValue: 1 << 11),
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-                LCUtils.appGroupUserDefault.set(bookmark, forKey: "LCLaunchExtensionFileBookmark")
-                LCUtils.openSideStore(urlStr: launchURLStr)
-                return
-            }
-            
-            showShareSheet = true
-            
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-        }
     }
 }
