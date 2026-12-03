@@ -207,7 +207,7 @@ final class LCDataTransferEngine: ObservableObject {
                                      outputPath: nil,
                                      successMessage: "Données importées avec succès. Redémarre l'app pour que tout soit rechargé.",
                                      errorText: errorText,
-                                     extraCleanup: { tmpDir in
+                                     extraCleanup: {
                                          try? FileManager.default.removeItem(at: tmpDir)
                                          try? FileManager.default.removeItem(at: staging)
                                      })
