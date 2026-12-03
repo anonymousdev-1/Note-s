@@ -398,7 +398,7 @@ final class NotesWallpaperStore: ObservableObject {
     private init() {
         let d = UserDefaults.standard
         dimInDarkMode = d.object(forKey: "NotesWallpaper22_Dim") as? Bool ?? true
-        shareSingleImage = d.object(forKey: "NotesWallpaper22_Share") as? Bool ?? true
+        shareSingleImage = d.object(forKey: "NotesWallpaper22_Share") as? Bool ?? false
         lightImage = Self.load(.light)
         darkImage = Self.load(.dark)
     }
@@ -891,44 +891,49 @@ struct NotesHomeCustomizationView: View {
         let dark = (slot == .dark)
         let image = wallpapers.displayImage(dark: dark)
         return VStack(spacing: 8) {
-            ZStack {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .overlay(Color.black.opacity(dark && wallpapers.dimInDarkMode ? 0.28 : 0))
-                } else {
-                    NotesAmbientWallpaper()
-                        .environment(\.colorScheme, dark ? .dark : .light)
-                }
-                // Mini grid preview
-                VStack(spacing: 7) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        HStack(spacing: 7) {
-                            ForEach(0..<4, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: prefs.iconSize == .large ? 5 : 4, style: .continuous)
-                                    .fill(Color.white.opacity(0.85))
-                                    .frame(width: prefs.iconSize == .large ? 17 : 14, height: prefs.iconSize == .large ? 17 : 14)
-                                    .shadow(color: .black.opacity(0.2), radius: 1, x: 0, y: 1)
-                            }
+            // The tile size is defined ONLY by this Color.clear (half of the row
+            // width, real phone-like aspect). The content lives in an overlay so
+            // a filled image can never inflate the list row.
+            Color.clear
+                .aspectRatio(0.462, contentMode: .fit)
+                .overlay(
+                    ZStack {
+                        if let image {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .overlay(Color.black.opacity(dark && wallpapers.dimInDarkMode ? 0.28 : 0))
+                        } else {
+                            NotesAmbientWallpaper()
+                                .environment(\.colorScheme, dark ? .dark : .light)
                         }
+                        // Mini grid preview
+                        VStack(spacing: 7) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                HStack(spacing: 7) {
+                                    ForEach(0..<4, id: \.self) { _ in
+                                        RoundedRectangle(cornerRadius: prefs.iconSize == .large ? 5 : 4, style: .continuous)
+                                            .fill(Color.white.opacity(0.85))
+                                            .frame(width: prefs.iconSize == .large ? 17 : 14, height: prefs.iconSize == .large ? 17 : 14)
+                                            .shadow(color: .black.opacity(0.2), radius: 1, x: 0, y: 1)
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Capsule()
+                                .fill(Color.white.opacity(0.35))
+                                .frame(width: 44, height: 9)
+                        }
+                        .padding(.top, 22)
+                        .padding(.bottom, 10)
                     }
-                    Spacer(minLength: 0)
-                    Capsule()
-                        .fill(Color.white.opacity(0.35))
-                        .frame(width: 44, height: 9)
-                }
-                .padding(.top, 22)
-                .padding(.bottom, 10)
-            }
-            .frame(maxWidth: .infinity)
-            .aspectRatio(0.52, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-            )
-            .onTapGesture { pickingSlot = slot }
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+                .onTapGesture { pickingSlot = slot }
 
             Label(LocalizedStringKey(slot.title), systemImage: slot.icon)
                 .font(.system(size: 13, weight: .semibold))
