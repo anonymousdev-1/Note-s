@@ -196,7 +196,9 @@ final class LCDataTransferEngine: ObservableObject {
                                       userInfo: [NSLocalizedDescriptionKey: "Création du fichier temporaire impossible."])
                     }
                     defer { try? output.close() }
-                    while let chunk = input.readData(ofLength: 4 * 1024 * 1024), !chunk.isEmpty {
+                    while true {
+                        let chunk = input.readData(ofLength: 4 * 1024 * 1024)
+                        if chunk.isEmpty { break }
                         output.write(chunk)
                         copyProgress.completedUnitCount += Int64(chunk.count)
                     }
