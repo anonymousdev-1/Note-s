@@ -306,7 +306,7 @@ int LCArchiveDirectoriesResumable(NSArray<NSURL*> *sourceURLs,
     if (!fh) return 1;
     if (isResuming) {
         // truncateAtOffset: is not exposed on the iOS SDK; use POSIX ftruncate.
-        ftruncate(fh.fileDescriptor.intVal, (off_t)safeOffset);
+        ftruncate(fh.fileDescriptor, (off_t)safeOffset);
     }
     [fh seekToFileOffset:safeOffset];
 
