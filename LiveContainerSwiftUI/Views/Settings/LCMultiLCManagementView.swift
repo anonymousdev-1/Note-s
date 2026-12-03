@@ -11,7 +11,7 @@ import SwiftUI
 
 private let multiLCLaunchPriorityKey = "LCMultiLaunchPriority"
 
-private struct LaunchPriorityLC: Identifiable, Hashable {
+struct LaunchPriorityLC: Identifiable, Hashable {
     let scheme: String
     let displayName: String
 
