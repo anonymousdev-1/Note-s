@@ -29,6 +29,8 @@ struct ModernSettingsView: View {
     @State private var successShow = false
     @State private var successInfo = ""
     @State private var showWhatsNewSheet = false
+    @State private var exportShareURL: URL? = nil
+    @State private var showExportShareSheet = false
 
     @StateObject private var certificateImportAlert = YesNoHelper()
     @StateObject private var certificateImportFromBuiltInSideStoreAlert = YesNoHelper()
@@ -340,6 +342,16 @@ struct ModernSettingsView: View {
                                     title: "Supprimer le certificat"
                                 )
                             }
+                        }
+
+                        Button {
+                            Task { await exportCertificate() }
+                        } label: {
+                            settingsLabel(
+                                icon: "square.and.arrow.up.fill",
+                                color: .green,
+                                title: "Exporter le certificat de signature (.p12)"
+                            )
                         }
 
                         if store == .AltStore || store == .SideStore {
@@ -660,6 +672,11 @@ struct ModernSettingsView: View {
                 showWhatsNewSheet = false
             }
         }
+        .sheet(isPresented: $showExportShareSheet) {
+            if let exportShareURL {
+                ActivityViewController(activityItems: [exportShareURL])
+            }
+        }
         .fullScreenCover(isPresented: $showChangePasscodeModal) {
             ZStack(alignment: .topTrailing) {
                 PasscodeLockView(mode: .changePasscode {
@@ -952,6 +969,41 @@ struct ModernSettingsView: View {
         LCSharedUtils.removeStoredCertificate()
         certificateDataFound = false
         UserDefaults.standard.set(nil, forKey: "LCAppGroupID")
+    }
+
+    /// Exports the signing certificate (stored as a PKCS#12 blob) to
+    /// Documents/Export, then opens the share sheet. The message shows the
+    /// password needed to re-import the file elsewhere.
+    private func exportCertificate() async {
+        let pair = LCSharedUtils.certificatePair()
+        guard let data = pair?["data"] as? Data, !data.isEmpty else {
+            errorInfo = "Aucun certificat de signature à exporter. Importe d'abord un certificat."
+            errorShow = true
+            return
+        }
+        let password = (pair?["password"] as? String) ?? ""
+        do {
+            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Export", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmm"
+            let name = "Certificat-Notes-\(formatter.string(from: Date())).p12"
+            let url = dir.appendingPathComponent(name)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            exportShareURL = url
+            successInfo = "Certificat exporté : « \(name) » dans le dossier Export de l'app."
+            if password.isEmpty {
+                successInfo += "\nMot de passe : aucun."
+            } else {
+                successInfo += "\nMot de passe : \(password)"
+            }
+            successShow = true
+            showExportShareSheet = true
+        } catch {
+            errorInfo = error.localizedDescription
+            errorShow = true
+        }
     }
 
     func handleURL(url: URL) {
