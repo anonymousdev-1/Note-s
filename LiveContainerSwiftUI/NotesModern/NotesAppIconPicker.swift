@@ -45,8 +45,11 @@ struct NotesAppIconPickerSection: View {
                         Circle()
                             .fill(option.color)
                             .frame(width: 14, height: 14)
-                        Text(option.name).tag(option.id ?? "__default__")
+                        Text(option.name)
                     }
+                    // The tag MUST be on the row's root view, otherwise the
+                    // Picker treats the row as decoration and taps do nothing.
+                    .tag(option.id ?? "__default__")
                 }
             }
             .pickerStyle(.inline)
