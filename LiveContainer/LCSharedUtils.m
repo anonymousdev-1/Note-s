@@ -543,7 +543,9 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
 }
 
 + (NSArray<NSString*>*)lcUnorderedUrlSchemes {
-    NSArray<NSString *> *defaultSchemes = @[@"livecontainer", @"livecontainer2", @"livecontainer3"];
+    // Note's: the real trio of schemes registered by the installed copies.
+    // (upstream livecontainer2/3 don't exist in Note's builds; notes2/notes3 do)
+    NSArray<NSString *> *defaultSchemes = @[@"livecontainer", @"notes2", @"notes3"];
     return defaultSchemes;
 }
 

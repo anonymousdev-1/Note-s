@@ -324,6 +324,43 @@ class LCAppModel: ObservableObject, Hashable {
             }
         }
         
+        // Note's: shared apps always launch in the top-priority LiveContainer of
+        // the "Multiple Note's" launch priority, no matter which copy started the
+        // launch. The target copy receives the standard livecontainer-launch URL
+        // and runs the app with the same container, URL and JIT settings. Apps
+        // stored only in this copy's Documents are not rerouted: their bundle is
+        // invisible to the other copies, so they keep launching here.
+        if !multitask,
+           bundleIdOverride == nil,
+           appInfo.isShared,
+           !MultitaskManager.isMultitasking(),
+           let targetScheme = LCSharedUtils.lcUrlSchemes()?.first?.lowercased(),
+           let ownScheme = LCUtils.appUrlScheme()?.lowercased(),
+           targetScheme != ownScheme {
+            var launchURLComp = URLComponents()
+            launchURLComp.scheme = targetScheme
+            launchURLComp.host = "livecontainer-launch"
+            var queryItems: [URLQueryItem] = []
+            if let bundlePath = self.appInfo.relativeBundlePath {
+                queryItems.append(URLQueryItem(name: "bundle-name", value: bundlePath))
+            }
+            if let folderName = uiSelectedContainer?.folderName {
+                queryItems.append(URLQueryItem(name: "container-folder-name", value: folderName))
+            }
+            if let urlStr {
+                queryItems.append(URLQueryItem(name: "open-url", value: Data(urlStr.utf8).base64EncodedString()))
+            }
+            if let forceJIT {
+                queryItems.append(URLQueryItem(name: "jit", value: forceJIT ? "true" : "false"))
+            }
+            launchURLComp.queryItems = queryItems
+            if let url = launchURLComp.url, await UIApplication.shared.canOpenURL(url) {
+                await UIApplication.shared.open(url)
+                return
+            }
+            // target copy unreachable: fall through and launch locally
+        }
+        
         await MainActor.run {
             isAppRunning = true
         }

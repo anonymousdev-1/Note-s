@@ -204,7 +204,9 @@ struct LaunchAppIntent: AppIntent {
         } else {
             newLaunch = true
             if isSharedApp {
-                schemeToLaunch = firstFreeInstalledLC(preferredScheme: preferredScheme)
+                // Note's: shared apps follow the launch priority — the URL's own
+                // scheme no longer boosts its copy, the top-priority one wins.
+                schemeToLaunch = firstFreeInstalledLC(preferredScheme: nil)
                 allowClassicMode = schemeToLaunch != nil
             } else {
                 schemeToLaunch = "livecontainer"
